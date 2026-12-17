@@ -40,14 +40,15 @@ export function getHindsightConfig() {
   };
 }
 
-function createHindsightSdkClient(): HindsightClient {
+function createHindsightSdkClient(overrideApiKey?: string): HindsightClient {
   const cfg = getHindsightConfig();
-  if (!cfg.apiKey) {
+  const effectiveKey = overrideApiKey !== undefined ? overrideApiKey.trim() : cfg.apiKey;
+  if (!effectiveKey) {
     throw new Error('HINDSIGHT_API_KEY is not configured in server environment variables.');
   }
   return new HindsightClient({
     baseUrl: cfg.apiUrl,
-    apiKey: cfg.apiKey,
+    apiKey: effectiveKey,
     userAgent: 'clientmind-ai/1.0.0',
     maxAttempts: 3,
   });
@@ -242,6 +243,7 @@ export async function retainClientMemory(params: {
   sourceType: 'interaction' | 'outcome' | 'profile' | 'assistant_note';
   sourceId: string;
   timestamp?: string;
+  overrideApiKey?: string;
 }): Promise<{
   success: boolean;
   documentId: string;
@@ -252,8 +254,9 @@ export async function retainClientMemory(params: {
   const cfg = getHindsightConfig();
   const documentId = `cm-${params.scope.orgId}-${params.scope.clientId}-${params.sourceType}-${params.sourceId}`;
   const started = Date.now();
+  const effectiveKey = params.overrideApiKey !== undefined ? params.overrideApiKey.trim() : cfg.apiKey;
 
-  if (!cfg.configured) {
+  if (!effectiveKey) {
     const error = 'HINDSIGHT_API_KEY is not configured. Memory could not be retained in Hindsight.';
     logOperation({
       orgId: params.scope.orgId,
@@ -271,7 +274,7 @@ export async function retainClientMemory(params: {
   }
 
   try {
-    const client = createHindsightSdkClient();
+    const client = createHindsightSdkClient(effectiveKey);
     const tags = buildScopeTags(params.scope, [
       `category:${params.category}`,
       `source:${params.sourceType}`,

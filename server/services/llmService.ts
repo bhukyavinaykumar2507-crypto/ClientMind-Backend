@@ -242,6 +242,14 @@ const AssistantAnswerSchema = z.object({
   assumptions: z.array(z.string()).default([]),
   missingInformation: z.array(z.string()).default([]),
   citedEvidenceIds: z.array(z.string()).default([]),
+  evidenceInfluences: z
+    .array(
+      z.object({
+        memoryId: z.string(),
+        influenceExplanation: z.string(),
+      })
+    )
+    .default([]),
 });
 
 const BaselineComparisonSchema = z.object({
@@ -260,6 +268,7 @@ export async function generateAssistantResponse(params: {
   assumptions: string[];
   missingInformation: string[];
   citedEvidenceIds: string[];
+  evidenceInfluences: Array<{ memoryId: string; influenceExplanation: string }>;
   comparisonNoMemory: string | null;
   providerInfo: string;
 }> {
@@ -273,7 +282,8 @@ Return valid JSON matching:
   "confirmedFacts": ["Fact directly supported by memory evidence or profile"],
   "assumptions": ["Any inference or estimate clearly labeled as an assumption"],
   "missingInformation": ["Questions or gaps not yet remembered or confirmed"],
-  "citedEvidenceIds": ["id of recalled memory items used"]
+  "citedEvidenceIds": ["id of recalled memory items used"],
+  "evidenceInfluences": [{"memoryId": "exact id from recalled_memory_evidence", "influenceExplanation": "1 sentence explaining how this retrieved memory influenced the answer"}]
 }`;
 
   const reflectBlock = params.reflectSummary
@@ -389,6 +399,14 @@ const ProposalOutputSchema = z.object({
   nextSteps: z.array(z.string()).default([]),
   outcomeInfluenceExplanation: z.string(),
   genericBaselineSummary: z.string(),
+  evidenceInfluences: z
+    .array(
+      z.object({
+        memoryId: z.string(),
+        influenceExplanation: z.string(),
+      })
+    )
+    .default([]),
 });
 
 export async function generateSmartProposal(params: {
@@ -408,6 +426,7 @@ CRITICAL RULES:
 - Stay strictly realistic to the client's stated budget (e.g. if a previous proposal was rejected for exceeding ₹40,000, design a phased or scoped option within ₹40,000 and explain why!).
 - Explain clearly how accumulated memory and past outcomes influenced this proposal in "outcomeInfluenceExplanation" (never claim the LLM itself was fine-tuned).
 - Provide a brief "genericBaselineSummary" showing what a generic, memory-less agency proposal would have looked like in contrast.
+- For any recalled memory item used, include an entry in "evidenceInfluences" with exact "memoryId" and a 1-sentence "influenceExplanation".
 Return valid JSON matching:
 {
   "title": "...",
@@ -419,7 +438,8 @@ Return valid JSON matching:
   "assumptions": ["..."],
   "nextSteps": ["..."],
   "outcomeInfluenceExplanation": "...",
-  "genericBaselineSummary": "..."
+  "genericBaselineSummary": "...",
+  "evidenceInfluences": [{"memoryId": "exact id", "influenceExplanation": "1 sentence explaining how this memory influenced scope or pricing"}]
 }`;
 
   const userPrompt = `${serializeClientProfileForPrompt(params.client)}
@@ -465,6 +485,7 @@ export async function generateBeforeAfterComparison(params: {
     assumptions: string[];
     missingInformation: string[];
     citedEvidenceIds: string[];
+    evidenceInfluences: Array<{ memoryId: string; influenceExplanation: string }>;
     providerInfo: string;
   };
 }> {
@@ -496,6 +517,7 @@ export async function generateBeforeAfterComparison(params: {
       assumptions: withOut.assumptions,
       missingInformation: withOut.missingInformation,
       citedEvidenceIds: withOut.citedEvidenceIds,
+      evidenceInfluences: withOut.evidenceInfluences,
       providerInfo: withOut.providerInfo,
     },
   };

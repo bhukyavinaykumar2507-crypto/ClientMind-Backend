@@ -14,6 +14,7 @@ export const ProposalsView: React.FC<ProposalsViewProps> = ({ client }) => {
   const [generating, setGenerating] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [showCompareId, setShowCompareId] = useState<string | null>(null);
+  const [expandedEvidenceId, setExpandedEvidenceId] = useState<string | null>(null);
 
   const loadProposals = async () => {
     if (!client) {
@@ -140,7 +141,9 @@ export const ProposalsView: React.FC<ProposalsViewProps> = ({ client }) => {
       )}
 
       {loading ? (
-        <div className="h-64 bg-[#0f172a] border border-slate-800 rounded-xl animate-pulse" />
+        <div className="bg-[#0f172a] border border-slate-800 rounded-xl p-8 text-xs text-slate-400">
+          Loading proposals and recalled Hindsight evidence...
+        </div>
       ) : proposals.length === 0 ? (
         <div className="bg-[#0f172a] border border-slate-800/80 rounded-xl p-10 text-center text-xs text-slate-400">
           No proposals created for {client.name} yet. Generate one above to see Hindsight-informed
@@ -230,7 +233,7 @@ export const ProposalsView: React.FC<ProposalsViewProps> = ({ client }) => {
                 </div>
               </div>
 
-              <div className="pt-3 border-t border-slate-800/80 flex items-center justify-between text-xs">
+              <div className="pt-3 border-t border-slate-800/80 flex flex-wrap items-center justify-between gap-3 text-xs">
                 <button
                   type="button"
                   onClick={() => setShowCompareId(showCompareId === p.id ? null : p.id)}
@@ -243,6 +246,21 @@ export const ProposalsView: React.FC<ProposalsViewProps> = ({ client }) => {
                       : 'Compare vs. Generic Memory-Less Proposal'}
                   </span>
                 </button>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    setExpandedEvidenceId(expandedEvidenceId === p.id ? null : p.id)
+                  }
+                  className="text-teal-400 hover:text-teal-300 flex items-center gap-1.5 font-medium"
+                >
+                  <Eye className="w-3.5 h-3.5" />
+                  <span>
+                    {expandedEvidenceId === p.id
+                      ? 'Hide Memory Evidence'
+                      : `Inspect Memory Evidence (${p.basedOnMemories.length})`}
+                  </span>
+                </button>
               </div>
 
               {showCompareId === p.id && (
@@ -251,6 +269,44 @@ export const ProposalsView: React.FC<ProposalsViewProps> = ({ client }) => {
                     Generic Recommendation (Without Client History / Outcome Memory)
                   </div>
                   <p className="text-slate-400 leading-relaxed">{p.genericBaselineSummary}</p>
+                </div>
+              )}
+
+              {expandedEvidenceId === p.id && (
+                <div className="pt-3 border-t border-slate-800/80 space-y-2.5 text-xs">
+                  <div className="font-medium text-cyan-400">
+                    Retrieved Hindsight Evidence Used in Proposal v{p.version}
+                  </div>
+                  {p.basedOnMemories.length === 0 ? (
+                    <p className="text-slate-500">
+                      No remote Hindsight memory items were returned when drafting this proposal.
+                    </p>
+                  ) : (
+                    p.basedOnMemories.map((ev) => (
+                      <div
+                        key={ev.id}
+                        className="p-3.5 bg-[#090e1a] border border-slate-800 rounded-lg space-y-2"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-slate-400 font-mono text-[11px]">
+                          <span>
+                            Client: <span className="text-slate-200">{ev.clientName || client.name}</span> · Source: <span className="text-cyan-300">{ev.sourceInteraction || ev.context || ev.documentId || ev.type}</span>
+                          </span>
+                          <span className="tabular-nums">
+                            {ev.score != null ? `score: ${ev.score.toFixed(3)}` : ev.id}
+                          </span>
+                        </div>
+                        <p className="text-slate-100 leading-relaxed">{ev.text}</p>
+                        <div className="pt-1.5 border-t border-slate-800/70 grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
+                          <div className="text-slate-400">
+                            Status: <span className="font-mono text-teal-400">{ev.operationStatus || 'Hindsight recall'}</span>
+                          </div>
+                          <div className="text-slate-300">
+                            Influence: <span className="text-slate-200">{ev.influenceExplanation || 'Informed proposal scope and budget fit.'}</span>
+                          </div>
+                        </div>
+                      </div>
+                    ))
+                  )}
                 </div>
               )}
             </div>

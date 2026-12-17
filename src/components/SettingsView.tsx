@@ -37,7 +37,11 @@ export const SettingsView: React.FC<{ onHealthUpdated?: (h: HindsightHealthStatu
   }, []);
 
   if (loading && !settings) {
-    return <div className="h-64 bg-[#0f172a] border border-slate-800 rounded-xl animate-pulse" />;
+    return (
+      <div className="bg-[#0f172a] border border-slate-800 rounded-xl p-8 text-xs text-slate-400">
+        Checking server-side Hindsight Cloud and LLM configuration...
+      </div>
+    );
   }
 
   if (!settings) return null;

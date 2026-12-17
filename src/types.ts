@@ -94,6 +94,10 @@ export interface MemoryEvidenceItem {
   semanticScore?: number | null;
   keywordScore?: number | null;
   rerankerScore?: number | null;
+  clientName?: string | null;
+  sourceInteraction?: string | null;
+  operationStatus?: string | null;
+  influenceExplanation?: string | null;
 }
 
 export interface ProposalRecord {
@@ -277,6 +281,7 @@ export interface EvaluationTestCaseResult {
   category: string;
   status: 'passed' | 'failed' | 'skipped';
   durationMs: number;
+  executedAt?: string;
   details: string;
   evidence?: string[];
 }
@@ -371,4 +376,26 @@ export interface JudgingOverviewResponse {
   aaravClientId: string | null;
   aaravLoop: OutcomeLoopStage[];
 }
+
+export interface EndToEndVerificationStep {
+  step: number;
+  key: string;
+  title: string;
+  status: 'passed' | 'failed' | 'skipped';
+  durationMs: number;
+  timestamp: string;
+  details: string;
+  evidence?: string[];
+}
+
+export interface EndToEndVerificationResult {
+  runId: string;
+  startedAt: string;
+  completedAt: string;
+  clientId: string;
+  clientName: string;
+  overallStatus: 'passed' | 'partial' | 'failed';
+  steps: EndToEndVerificationStep[];
+}
+
 

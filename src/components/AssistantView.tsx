@@ -386,7 +386,7 @@ export const AssistantView: React.FC<AssistantViewProps> = ({ client }) => {
                         </div>
 
                         {expandedEvidenceId === m.id && (
-                          <div className="pt-3 border-t border-slate-800/80 space-y-2">
+                          <div className="pt-3 border-t border-slate-800/80 space-y-2.5">
                             {m.evidence.length === 0 ? (
                               <p className="text-xs text-slate-500">
                                 No Hindsight memories were retrieved for this query.
@@ -395,17 +395,25 @@ export const AssistantView: React.FC<AssistantViewProps> = ({ client }) => {
                               m.evidence.map((ev) => (
                                 <div
                                   key={ev.id}
-                                  className="p-3 bg-[#0f172a] border border-slate-800 rounded-lg text-xs space-y-1"
+                                  className="p-3.5 bg-[#0f172a] border border-slate-800 rounded-lg text-xs space-y-2"
                                 >
-                                  <div className="flex items-center justify-between text-slate-400 font-mono">
+                                  <div className="flex flex-wrap items-center justify-between gap-2 text-slate-400 font-mono">
                                     <span>
-                                      {ev.type} · {ev.context || 'memory'}
+                                      Client: <span className="text-slate-200">{ev.clientName || client.name}</span> · Source: <span className="text-cyan-300">{ev.sourceInteraction || ev.context || ev.documentId || ev.type}</span>
                                     </span>
-                                    <span>
+                                    <span className="tabular-nums">
                                       {ev.score != null ? `score: ${ev.score.toFixed(3)}` : ev.id}
                                     </span>
                                   </div>
-                                  <p className="text-slate-200">{ev.text}</p>
+                                  <p className="text-slate-100 leading-relaxed">{ev.text}</p>
+                                  <div className="pt-1.5 border-t border-slate-800/70 grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
+                                    <div className="text-slate-400">
+                                      Status: <span className="font-mono text-teal-400">{ev.operationStatus || 'Hindsight recall'}</span>
+                                    </div>
+                                    <div className="text-slate-300">
+                                      Influence: <span className="text-slate-200">{ev.influenceExplanation || 'Used as recalled context for this response.'}</span>
+                                    </div>
+                                  </div>
                                 </div>
                               ))
                             )}
@@ -633,21 +641,29 @@ export const AssistantView: React.FC<AssistantViewProps> = ({ client }) => {
                         Zero Hindsight memories retrieved. Answer relies strictly on verified workspace profile without fabricating memories.
                       </p>
                     ) : (
-                      <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
+                      <div className="space-y-2.5 max-h-72 overflow-y-auto pr-1">
                         {comparison.withMemory.evidence.map((ev) => (
                           <div
                             key={ev.id}
-                            className="p-2.5 bg-[#080d18] border border-slate-800 rounded-lg space-y-1"
+                            className="p-3 bg-[#080d18] border border-slate-800 rounded-lg space-y-1.5"
                           >
-                            <div className="flex items-center justify-between text-slate-400 font-mono">
+                            <div className="flex flex-wrap items-center justify-between gap-2 text-slate-400 font-mono text-[11px]">
                               <span>
-                                {ev.type} · {ev.context || 'memory'}
+                                {ev.clientName || comparison.clientName} · {ev.sourceInteraction || ev.context || ev.documentId || ev.type}
                               </span>
-                              <span>
+                              <span className="tabular-nums">
                                 {ev.score != null ? `score ${ev.score.toFixed(3)}` : ev.id}
                               </span>
                             </div>
-                            <p className="text-slate-200">{ev.text}</p>
+                            <p className="text-slate-100 leading-relaxed">{ev.text}</p>
+                            <div className="pt-1 border-t border-slate-800/70 text-[11px] space-y-0.5">
+                              <div className="text-slate-400">
+                                Operation: <span className="font-mono text-teal-400">{ev.operationStatus || 'Hindsight recall'}</span>
+                              </div>
+                              <div className="text-slate-300">
+                                Influence: <span className="text-slate-200">{ev.influenceExplanation || 'Grounded Mode B specificity.'}</span>
+                              </div>
+                            </div>
                           </div>
                         ))}
                       </div>

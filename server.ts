@@ -47,8 +47,12 @@ import {
   generateSmartProposal,
   getLlmStatus,
 } from './server/services/llmService.ts';
-import { computeMemoryScorecard, runEvaluationSuite } from './server/services/evaluationService.ts';
-import type { ClientRecord, OutcomeLoopStage } from './server/types.ts';
+import {
+  computeMemoryScorecard,
+  runEndToEndVerification,
+  runEvaluationSuite,
+} from './server/services/evaluationService.ts';
+import type { ClientRecord, MemoryEvidenceItem, OutcomeLoopStage } from './server/types.ts';
 
 const app = express();
 app.set('trust proxy', true);
@@ -59,6 +63,36 @@ function getOwnedClient(clientId: string, userId: string, orgId: string): Client
     .prepare('SELECT * FROM clients WHERE id = ? AND owner_user_id = ? AND org_id = ?')
     .get(clientId, userId, orgId) as Record<string, unknown> | undefined;
   return row ? mapClientRow(row) : null;
+}
+
+function enrichMemoryEvidence(params: {
+  memories: MemoryEvidenceItem[];
+  clientName: string;
+  recallSuccess: boolean;
+  recallError?: string;
+  influences?: Array<{ memoryId: string; influenceExplanation: string }>;
+  citedIds?: string[];
+  fallbackInfluence: string;
+}): MemoryEvidenceItem[] {
+  const influenceMap = new Map(
+    (params.influences || []).map((inf) => [inf.memoryId, inf.influenceExplanation])
+  );
+  const citedSet = new Set(params.citedIds || []);
+  const opStatus = params.recallSuccess
+    ? 'Hindsight recall: succeeded (all_strict)'
+    : `Hindsight recall: failed${params.recallError ? ` (${params.recallError})` : ''}`;
+
+  return params.memories.map((m) => ({
+    ...m,
+    clientName: m.metadata?.client_name || m.clientName || params.clientName,
+    sourceInteraction: m.context || m.documentId || `Hindsight ${m.type} unit`,
+    operationStatus: opStatus,
+    influenceExplanation:
+      influenceMap.get(m.id) ||
+      (citedSet.has(m.id)
+        ? 'Directly cited to ground confirmed facts in this generated response.'
+        : params.fallbackInfluence),
+  }));
 }
 
 // ============================================================================
@@ -944,6 +978,16 @@ app.post('/api/clients/:id/assistant', requireAuth, async (req: AuthenticatedReq
       includeNoMemoryComparison: parsed.data.includeComparison,
     });
 
+    const enrichedEvidence = enrichMemoryEvidence({
+      memories: recallRes.memories,
+      clientName: client.name,
+      recallSuccess: recallRes.success,
+      recallError: recallRes.error,
+      influences: llmOut.evidenceInfluences,
+      citedIds: llmOut.citedEvidenceIds,
+      fallbackInfluence: 'Retrieved by scoped Hindsight query as supporting client context.',
+    });
+
     const assistantMsgId = newId('msg');
     const replyTime = new Date().toISOString();
     db.prepare(
@@ -961,7 +1005,7 @@ app.post('/api/clients/:id/assistant', requireAuth, async (req: AuthenticatedReq
       JSON.stringify(llmOut.confirmedFacts),
       JSON.stringify(llmOut.assumptions),
       JSON.stringify(llmOut.missingInformation),
-      JSON.stringify(recallRes.memories),
+      JSON.stringify(enrichedEvidence),
       llmOut.comparisonNoMemory,
       llmOut.providerInfo,
       replyTime
@@ -1283,6 +1327,14 @@ app.post('/api/clients/:id/proposals', requireAuth, async (req: AuthenticatedReq
     const id = newId('prp');
     const now = new Date().toISOString();
     const p = generated.proposal;
+    const enrichedProposalEvidence = enrichMemoryEvidence({
+      memories: recallRes.memories,
+      clientName: client.name,
+      recallSuccess: recallRes.success,
+      recallError: recallRes.error,
+      influences: p.evidenceInfluences,
+      fallbackInfluence: 'Supplied client history, constraints, or outcome context to Proposal Intelligence.',
+    });
 
     db.prepare(
       `INSERT INTO proposals (
@@ -1307,7 +1359,7 @@ app.post('/api/clients/:id/proposals', requireAuth, async (req: AuthenticatedReq
       JSON.stringify(p.nextSteps),
       p.outcomeInfluenceExplanation,
       p.genericBaselineSummary,
-      JSON.stringify(recallRes.memories),
+      JSON.stringify(enrichedProposalEvidence),
       now
     );
 
@@ -1655,6 +1707,13 @@ app.get('/api/evaluation/scorecard', requireAuth, (req: AuthenticatedRequest, re
   res.json({ scorecard: computeMemoryScorecard(user) });
 });
 
+app.post('/api/verification/e2e', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+  const user = req.user!;
+  const clientId = typeof req.body?.clientId === 'string' ? req.body.clientId : undefined;
+  const result = await runEndToEndVerification(user, clientId);
+  res.json(result);
+});
+
 // ============================================================================
 // Before vs After Memory Comparison
 // ============================================================================
@@ -1704,13 +1763,23 @@ app.post(
         reflectSummary,
       });
 
+      const enrichedComparisonEvidence = enrichMemoryEvidence({
+        memories: recallRes.memories,
+        clientName: client.name,
+        recallSuccess: recallRes.success,
+        recallError: recallRes.error,
+        influences: comparison.withMemory.evidenceInfluences,
+        citedIds: comparison.withMemory.citedEvidenceIds,
+        fallbackInfluence: 'Recalled via Hindsight to ground Mode B response specificity.',
+      });
+
       res.json({
         question: parsed.data.question,
         clientName: client.name,
         withoutMemory: comparison.withoutMemory,
         withMemory: {
           ...comparison.withMemory,
-          evidence: recallRes.memories,
+          evidence: enrichedComparisonEvidence,
         },
         hindsightStatus: {
           recallSuccess: recallRes.success,
