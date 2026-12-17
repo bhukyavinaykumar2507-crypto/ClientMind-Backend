@@ -1,0 +1,6 @@
+{
+  "name": "ClientMind AI",
+  "description": "Every conversation remembered. Every client understood. Every decision smarter. Persistent-memory business intelligence agent powered by Hindsight.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
