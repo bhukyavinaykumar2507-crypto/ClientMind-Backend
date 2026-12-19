@@ -17,6 +17,8 @@ import {
   Check,
   Archive,
   X,
+  ChevronDown,
+  ChevronUp,
 } from 'lucide-react';
 import type {
   ClientRecord,
@@ -133,7 +135,22 @@ export const MemoryExplorerView: React.FC<MemoryExplorerViewProps> = ({
   const [reflectFacts, setReflectFacts] = useState<MemoryEvidenceItem[]>([]);
   const [runningQuery, setRunningQuery] = useState(false);
   const [newlyConfirmedFactId, setNewlyConfirmedFactId] = useState<string | null>(null);
+  const [expandedFactIds, setExpandedFactIds] = useState<Set<string>>(() => new Set());
+  const [expandedUnitIds, setExpandedUnitIds] = useState<Set<string>>(() => new Set());
+  const [expandedOpIds, setExpandedOpIds] = useState<Set<string>>(() => new Set());
   const confirmTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const toggleIdInSet = (
+    setter: React.Dispatch<React.SetStateAction<Set<string>>>,
+    id: string
+  ) => {
+    setter((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
 
   useEffect(() => {
     return () => {
@@ -925,40 +942,60 @@ export const MemoryExplorerView: React.FC<MemoryExplorerViewProps> = ({
           )}
 
           {/* Filters */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-            <div className="relative">
-              <Search className="w-3.5 h-3.5 text-[var(--cm-text-muted)] absolute left-3 top-2.5" />
-              <input
-                value={lifecycleSearch}
-                onChange={(e) => setLifecycleSearch(e.target.value)}
-                placeholder="Search key, fact value, or source..."
-                className="cm-input w-full pl-8 pr-3 py-1.5 text-xs"
-              />
+          <div className="space-y-2">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 text-[var(--cm-text-muted)] absolute left-3 top-2.5" />
+                <input
+                  value={lifecycleSearch}
+                  onChange={(e) => setLifecycleSearch(e.target.value)}
+                  placeholder="Search key, fact value, or source..."
+                  className="cm-input w-full pl-8 pr-3 py-1.5 text-xs"
+                />
+              </div>
+              <select
+                value={sourceFilter}
+                onChange={(e) => setSourceFilter(e.target.value)}
+                className="cm-input px-3 py-1.5 text-xs"
+              >
+                <option value="all">All Provenance Sources</option>
+                {SOURCE_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+              <select
+                value={freshnessFilter}
+                onChange={(e) => setFreshnessFilter(e.target.value)}
+                className="cm-input px-3 py-1.5 text-xs"
+              >
+                <option value="all">All Freshness States</option>
+                {Object.entries(FRESHNESS_LABELS).map(([k, v]) => (
+                  <option key={k} value={k}>
+                    {v.label}
+                  </option>
+                ))}
+              </select>
             </div>
-            <select
-              value={sourceFilter}
-              onChange={(e) => setSourceFilter(e.target.value)}
-              className="cm-input px-3 py-1.5 text-xs"
-            >
-              <option value="all">All Provenance Sources</option>
-              {SOURCE_OPTIONS.map((opt) => (
-                <option key={opt.value} value={opt.value}>
-                  {opt.label}
-                </option>
-              ))}
-            </select>
-            <select
-              value={freshnessFilter}
-              onChange={(e) => setFreshnessFilter(e.target.value)}
-              className="cm-input px-3 py-1.5 text-xs"
-            >
-              <option value="all">All Freshness States</option>
-              {Object.entries(FRESHNESS_LABELS).map(([k, v]) => (
-                <option key={k} value={k}>
-                  {v.label}
-                </option>
-              ))}
-            </select>
+            {(lifecycleSearch.trim() || sourceFilter !== 'all' || freshnessFilter !== 'all') && (
+              <div className="flex items-center justify-between text-[11px] text-[var(--cm-text-muted)]">
+                <span className="font-mono tabular-nums">
+                  Showing {filteredLifecycle.length} of {lifecycleRecords.length} fact(s)
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLifecycleSearch('');
+                    setSourceFilter('all');
+                    setFreshnessFilter('all');
+                  }}
+                  className="text-[var(--cm-accent)] hover:opacity-80 font-medium"
+                >
+                  Clear filters
+                </button>
+              </div>
+            )}
           </div>
 
           {lifecycleLoading ? (
@@ -977,11 +1014,13 @@ export const MemoryExplorerView: React.FC<MemoryExplorerViewProps> = ({
                 const freshMeta = FRESHNESS_LABELS[rec.freshnessStatus] || FRESHNESS_LABELS.current;
                 const isEditing = editingRecordId === rec.id;
                 const isConfirmed = newlyConfirmedFactId === rec.id;
+                const isLongFact = rec.factValue.length > 220;
+                const isFactExpanded = expandedFactIds.has(rec.id);
                 return (
                   <div
                     key={rec.id}
-                    className={`py-3.5 first:pt-1 last:pb-1 space-y-2 text-xs cm-list-item-enter rounded-lg transition-colors ${
-                      isConfirmed ? 'cm-memory-confirmed px-2 -mx-2 bg-[var(--cm-success-soft)]/40' : ''
+                    className={`py-3.5 first:pt-1 last:pb-1 space-y-2 text-xs cm-list-item-enter rounded-lg transition-colors min-w-0 ${
+                      isConfirmed ? 'cm-memory-confirmed px-2 bg-[var(--cm-success-soft)]/40' : ''
                     }`}
                     style={{ animationDelay: `${Math.min(idx, 8) * 35}ms` }}
                   >
@@ -1067,9 +1106,32 @@ export const MemoryExplorerView: React.FC<MemoryExplorerViewProps> = ({
                       </div>
                     ) : (
                       <>
-                        <p className="text-sm text-[var(--cm-text)] leading-relaxed break-words">
-                          {rec.factValue}
-                        </p>
+                        <div className="space-y-1">
+                          <p className="text-sm text-[var(--cm-text)] leading-relaxed break-words">
+                            {isLongFact && !isFactExpanded
+                              ? `${rec.factValue.slice(0, 220)}…`
+                              : rec.factValue}
+                          </p>
+                          {isLongFact && (
+                            <button
+                              type="button"
+                              onClick={() => toggleIdInSet(setExpandedFactIds, rec.id)}
+                              className="text-[11px] font-medium text-[var(--cm-accent)] hover:opacity-80 inline-flex items-center gap-1"
+                            >
+                              {isFactExpanded ? (
+                                <>
+                                  <ChevronUp className="w-3 h-3" />
+                                  <span>Collapse</span>
+                                </>
+                              ) : (
+                                <>
+                                  <ChevronDown className="w-3 h-3" />
+                                  <span>Show full content</span>
+                                </>
+                              )}
+                            </button>
+                          )}
+                        </div>
                         {rec.confidenceNote && (
                           <div className="text-[11px] text-[var(--cm-warning)]">
                             Note: {rec.confidenceNote}
@@ -1279,15 +1341,15 @@ export const MemoryExplorerView: React.FC<MemoryExplorerViewProps> = ({
 
       {/* Stored Hindsight Units (Paginated) + Operations Audit */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <div className="cm-card p-6 space-y-4">
+        <div className="cm-card p-5 sm:p-6 space-y-4 min-w-0">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h2 className="text-base font-semibold text-[var(--cm-text)]">
                 Remote Hindsight Units {client ? `(${client.name})` : ''}
               </h2>
-              <p className="text-xs text-[var(--cm-text-muted)] mt-0.5">
-                Showing {filteredMemories.length} of {totalMemories} retained units (page{' '}
-                {Math.floor(offset / PAGE_LIMIT) + 1}).
+              <p className="text-xs text-[var(--cm-text-muted)] mt-0.5 font-mono tabular-nums">
+                Showing {filteredMemories.length} of {totalMemories} retained units · Page{' '}
+                {Math.floor(offset / PAGE_LIMIT) + 1}
               </p>
             </div>
 
@@ -1323,28 +1385,44 @@ export const MemoryExplorerView: React.FC<MemoryExplorerViewProps> = ({
             )}
           </div>
 
-          <div className="flex flex-col sm:flex-row gap-2">
-            <div className="relative flex-1">
-              <Search className="w-3.5 h-3.5 text-[var(--cm-text-muted)] absolute left-3 top-2.5" />
-              <input
-                value={historyFilter}
-                onChange={(e) => setHistoryFilter(e.target.value)}
-                placeholder="Search stored memories..."
-                className="cm-input w-full pl-8 pr-3 py-1.5 text-xs"
-              />
+          <div className="space-y-2">
+            <div className="flex flex-col sm:flex-row gap-2">
+              <div className="relative flex-1 min-w-0">
+                <Search className="w-3.5 h-3.5 text-[var(--cm-text-muted)] absolute left-3 top-2.5" />
+                <input
+                  value={historyFilter}
+                  onChange={(e) => setHistoryFilter(e.target.value)}
+                  placeholder="Search stored memories..."
+                  className="cm-input w-full pl-8 pr-3 py-1.5 text-xs"
+                />
+              </div>
+              <select
+                value={historyTypeFilter}
+                onChange={(e) => setHistoryTypeFilter(e.target.value)}
+                className="cm-input px-3 py-1.5 text-xs"
+              >
+                <option value="all">All Types</option>
+                {memoryTypes.map((t) => (
+                  <option key={t} value={t}>
+                    {t}
+                  </option>
+                ))}
+              </select>
             </div>
-            <select
-              value={historyTypeFilter}
-              onChange={(e) => setHistoryTypeFilter(e.target.value)}
-              className="cm-input px-3 py-1.5 text-xs"
-            >
-              <option value="all">All Types</option>
-              {memoryTypes.map((t) => (
-                <option key={t} value={t}>
-                  {t}
-                </option>
-              ))}
-            </select>
+            {(historyFilter.trim() || historyTypeFilter !== 'all') && (
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setHistoryFilter('');
+                    setHistoryTypeFilter('all');
+                  }}
+                  className="text-[11px] font-medium text-[var(--cm-accent)] hover:opacity-80"
+                >
+                  Clear filters
+                </button>
+              </div>
+            )}
           </div>
 
           {loading ? (
@@ -1363,29 +1441,56 @@ export const MemoryExplorerView: React.FC<MemoryExplorerViewProps> = ({
             </p>
           ) : (
             <div className="divide-y divide-[var(--cm-border)] max-h-[480px] overflow-y-auto pr-1">
-              {filteredMemories.map((m, idx) => (
-                <div
-                  key={m.id}
-                  className="py-3.5 first:pt-0 last:pb-0 space-y-1 text-xs cm-list-item-enter"
-                  style={{ animationDelay: `${Math.min(idx, 8) * 30}ms` }}
-                >
-                  <div className="flex items-center justify-between gap-2 text-[var(--cm-text-muted)] font-mono">
-                    <span>
-                      {m.type} · {m.context || 'memory'}
-                    </span>
-                    <span>{formatDateTime(m.mentionedAt || m.occurredAt)}</span>
+              {filteredMemories.map((m, idx) => {
+                const isLongUnit = m.text.length > 220;
+                const isUnitExpanded = expandedUnitIds.has(m.id);
+                return (
+                  <div
+                    key={m.id}
+                    className="py-3.5 first:pt-0 last:pb-0 space-y-1.5 text-xs cm-list-item-enter min-w-0"
+                    style={{ animationDelay: `${Math.min(idx, 8) * 30}ms` }}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[var(--cm-text-muted)] font-mono">
+                      <span>
+                        {m.type} · {m.context || 'memory'}
+                      </span>
+                      <span className="tabular-nums">{formatDateTime(m.mentionedAt || m.occurredAt)}</span>
+                    </div>
+                    <p className="text-[var(--cm-text)] leading-relaxed break-words">
+                      {isLongUnit && !isUnitExpanded ? `${m.text.slice(0, 220)}…` : m.text}
+                    </p>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[var(--cm-text-muted)] font-mono truncate max-w-full">
+                        doc: {m.documentId || m.id}
+                      </span>
+                      {isLongUnit && (
+                        <button
+                          type="button"
+                          onClick={() => toggleIdInSet(setExpandedUnitIds, m.id)}
+                          className="text-[11px] font-medium text-[var(--cm-accent)] hover:opacity-80 inline-flex items-center gap-1 shrink-0"
+                        >
+                          {isUnitExpanded ? (
+                            <>
+                              <ChevronUp className="w-3 h-3" />
+                              <span>Collapse</span>
+                            </>
+                          ) : (
+                            <>
+                              <ChevronDown className="w-3 h-3" />
+                              <span>Show full memory</span>
+                            </>
+                          )}
+                        </button>
+                      )}
+                    </div>
                   </div>
-                  <p className="text-[var(--cm-text)] leading-relaxed">{m.text}</p>
-                  <div className="text-[var(--cm-text-muted)] font-mono truncate">
-                    doc: {m.documentId || m.id}
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>
 
-        <div className="cm-card p-6 space-y-4">
+        <div className="cm-card p-5 sm:p-6 space-y-4 min-w-0">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-base font-semibold text-[var(--cm-text)]">
               Operations Audit ({filteredOperations.length})
@@ -1409,39 +1514,82 @@ export const MemoryExplorerView: React.FC<MemoryExplorerViewProps> = ({
             </div>
           </div>
           {filteredOperations.length === 0 ? (
-            <p className="text-xs text-[var(--cm-text-muted)]">No matching operations logged.</p>
+            <p className="text-xs text-[var(--cm-text-muted)] py-6 text-center">
+              No matching operations logged.
+            </p>
           ) : (
             <div
               key={opFilter}
               className="divide-y divide-[var(--cm-border)] max-h-[480px] overflow-y-auto pr-1 cm-tab-panel"
             >
-              {filteredOperations.map((op) => (
-                <div key={op.id} className="py-3 first:pt-0 last:pb-0 text-xs space-y-1">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-mono font-medium text-[var(--cm-text)]">
-                      {op.operation.toUpperCase()} · {op.bankId}
-                    </span>
-                    <span
-                      className={`font-mono tabular-nums ${
-                        op.status === 'success'
-                          ? 'text-[var(--cm-success)]'
-                          : op.status === 'blocked' || op.status === 'skipped'
-                            ? 'text-[var(--cm-warning)]'
-                            : 'text-[var(--cm-error)]'
-                      }`}
+              {filteredOperations.map((op) => {
+                const isOpExpanded = expandedOpIds.has(op.id);
+                return (
+                  <div key={op.id} className="py-3 first:pt-0 last:pb-0 text-xs space-y-1.5 min-w-0">
+                    <button
+                      type="button"
+                      onClick={() => toggleIdInSet(setExpandedOpIds, op.id)}
+                      className="w-full text-left space-y-1 hover:opacity-90 transition-opacity"
                     >
-                      {op.status} · {op.resultCount} item(s) · {op.durationMs}ms
-                    </span>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-mono font-medium text-[var(--cm-text)] flex items-center gap-1.5">
+                          {isOpExpanded ? (
+                            <ChevronUp className="w-3.5 h-3.5 text-[var(--cm-text-muted)] shrink-0" />
+                          ) : (
+                            <ChevronDown className="w-3.5 h-3.5 text-[var(--cm-text-muted)] shrink-0" />
+                          )}
+                          <span>
+                            {op.operation.toUpperCase()} · {op.bankId}
+                          </span>
+                        </span>
+                        <span
+                          className={`font-mono tabular-nums ${
+                            op.status === 'success'
+                              ? 'text-[var(--cm-success)]'
+                              : op.status === 'blocked' || op.status === 'skipped'
+                                ? 'text-[var(--cm-warning)]'
+                                : 'text-[var(--cm-error)]'
+                          }`}
+                        >
+                          {op.status} · {op.resultCount} item(s) · {op.durationMs}ms
+                        </span>
+                      </div>
+                      <div className="text-[var(--cm-text-secondary)] truncate pl-5">
+                        {op.queryPreview || op.documentId || 'Health check'}
+                      </div>
+                      <div className="text-[var(--cm-text-muted)] font-mono tabular-nums pl-5 text-[11px]">
+                        {formatDateTime(op.createdAt)}
+                      </div>
+                    </button>
+
+                    {isOpExpanded && (
+                      <div className="cm-surface-secondary cm-expand-enter ml-5 p-3 space-y-1.5 text-[11px] font-mono break-words">
+                        <div>
+                          <span className="text-[var(--cm-text-muted)]">Operation ID: </span>
+                          <span className="text-[var(--cm-text)]">{op.id}</span>
+                        </div>
+                        {op.documentId && (
+                          <div>
+                            <span className="text-[var(--cm-text-muted)]">Document ID: </span>
+                            <span className="text-[var(--cm-accent)]">{op.documentId}</span>
+                          </div>
+                        )}
+                        {op.queryPreview && (
+                          <div>
+                            <span className="text-[var(--cm-text-muted)]">Query / Payload: </span>
+                            <span className="text-[var(--cm-text)]">{op.queryPreview}</span>
+                          </div>
+                        )}
+                        {op.errorMessage && (
+                          <div className="text-[var(--cm-error)]">
+                            Error: {op.errorMessage}
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </div>
-                  <div className="text-[var(--cm-text-secondary)] truncate">
-                    {op.queryPreview || op.documentId || 'Health check'}
-                  </div>
-                  {op.errorMessage && <div className="text-[var(--cm-error)]">{op.errorMessage}</div>}
-                  <div className="text-[var(--cm-text-muted)] font-mono">
-                    {formatDateTime(op.createdAt)}
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>

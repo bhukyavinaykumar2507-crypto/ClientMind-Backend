@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Briefcase, AlertCircle, Eye } from 'lucide-react';
+import { Briefcase, AlertCircle, Eye, GitCompare, Sparkles } from 'lucide-react';
 import type { ClientRecord, ProposalRecord } from '../types';
 import { apiRequest, formatDateTime } from '../lib/api';
 import { useToast } from '../lib/toast';
@@ -195,7 +195,7 @@ export const ProposalsView: React.FC<ProposalsViewProps> = ({ client, onMemoryAc
           {proposals.map((p, idx) => (
             <div
               key={p.id}
-              className={`cm-card cm-card-interactive p-6 space-y-5 cm-stagger-${Math.min(idx + 1, 6)} ${
+              className={`cm-card cm-card-interactive p-5 sm:p-6 space-y-5 min-w-0 cm-stagger-${Math.min(idx + 1, 6)} ${
                 newlyGeneratedId === p.id ? 'cm-memory-confirmed' : ''
               }`}
             >
@@ -284,11 +284,11 @@ export const ProposalsView: React.FC<ProposalsViewProps> = ({ client, onMemoryAc
                   onClick={() => setShowCompareId(showCompareId === p.id ? null : p.id)}
                   className="text-[var(--cm-accent)] hover:opacity-80 flex items-center gap-1.5 font-medium"
                 >
-                  <Eye className="w-3.5 h-3.5" />
+                  <GitCompare className="w-3.5 h-3.5 shrink-0" />
                   <span>
                     {showCompareId === p.id
-                      ? 'Hide Generic Baseline Comparison'
-                      : 'Compare vs. Generic Memory-Less Proposal'}
+                      ? 'Hide Side-by-Side Comparison'
+                      : 'Compare vs. Generic Baseline'}
                   </span>
                 </button>
 
@@ -299,7 +299,7 @@ export const ProposalsView: React.FC<ProposalsViewProps> = ({ client, onMemoryAc
                   }
                   className="text-[var(--cm-success)] hover:opacity-80 flex items-center gap-1.5 font-medium"
                 >
-                  <Eye className="w-3.5 h-3.5" />
+                  <Eye className="w-3.5 h-3.5 shrink-0" />
                   <span>
                     {expandedEvidenceId === p.id
                       ? 'Hide Memory Evidence'
@@ -309,13 +309,54 @@ export const ProposalsView: React.FC<ProposalsViewProps> = ({ client, onMemoryAc
               </div>
 
               {showCompareId === p.id && (
-                <div className="cm-surface-secondary cm-expand-enter p-4 text-xs space-y-1.5">
-                  <div className="font-medium text-[var(--cm-text-muted)]">
-                    Generic Recommendation (Without Client History / Outcome Memory)
+                <div className="cm-expand-enter pt-3 border-t border-[var(--cm-border)] grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+                  <div className="cm-surface-secondary p-4 space-y-2.5 min-w-0">
+                    <div className="text-[11px] font-mono text-[var(--cm-warning)]">
+                      WITHOUT MEMORY · GENERIC BASELINE
+                    </div>
+                    <h4 className="font-semibold text-[var(--cm-text)]">
+                      Standard Non-Memory Proposal
+                    </h4>
+                    <p className="text-[var(--cm-text-secondary)] leading-relaxed break-words">
+                      {p.genericBaselineSummary}
+                    </p>
+                    <div className="pt-2 border-t border-[var(--cm-border)] text-[11px] text-[var(--cm-text-muted)]">
+                      Recalled memories used: <span className="font-mono tabular-nums">0</span>
+                    </div>
                   </div>
-                  <p className="text-[var(--cm-text-secondary)] leading-relaxed">
-                    {p.genericBaselineSummary}
-                  </p>
+
+                  <div className="cm-surface-elevated border border-[var(--cm-accent-border)] p-4 space-y-2.5 min-w-0">
+                    <div className="text-[11px] font-mono text-[var(--cm-accent)] flex items-center gap-1.5">
+                      <Sparkles className="w-3 h-3 shrink-0" />
+                      <span>WITH HINDSIGHT MEMORY · VERSION {p.version}</span>
+                    </div>
+                    <h4 className="font-semibold text-[var(--cm-text)]">
+                      Client-Informed Proposal ({client.name})
+                    </h4>
+                    <p className="text-[var(--cm-text)] leading-relaxed break-words">
+                      {p.outcomeInfluenceExplanation}
+                    </p>
+                    <div className="pt-2 border-t border-[var(--cm-border)] grid grid-cols-1 sm:grid-cols-3 gap-2 text-[11px]">
+                      <div className="min-w-0">
+                        <div className="text-[var(--cm-text-muted)]">Pricing</div>
+                        <div className="font-mono tabular-nums text-[var(--cm-accent)] truncate mt-0.5">
+                          {p.pricingEstimate}
+                        </div>
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-[var(--cm-text-muted)]">Timeline</div>
+                        <div className="font-mono text-[var(--cm-text)] truncate mt-0.5">
+                          {p.timeline}
+                        </div>
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-[var(--cm-text-muted)]">Memories</div>
+                        <div className="font-mono tabular-nums text-[var(--cm-success)] mt-0.5">
+                          {p.basedOnMemories.length} recalled
+                        </div>
+                      </div>
+                    </div>
+                  </div>
                 </div>
               )}
 
@@ -329,31 +370,67 @@ export const ProposalsView: React.FC<ProposalsViewProps> = ({ client, onMemoryAc
                       No remote Hindsight memory items were returned when drafting this proposal.
                     </p>
                   ) : (
-                    p.basedOnMemories.map((ev, eIdx) => (
-                      <div
-                        key={ev.id}
-                        className="cm-surface-secondary cm-list-item-enter p-3.5 space-y-2"
-                        style={{ animationDelay: `${Math.min(eIdx, 8) * 35}ms` }}
-                      >
-                        <div className="flex flex-wrap items-center justify-between gap-2 text-[var(--cm-text-muted)] font-mono text-[11px]">
-                          <span>
-                            Client: <span className="text-[var(--cm-text)]">{ev.clientName || client.name}</span> · Source: <span className="text-[var(--cm-accent)]">{ev.sourceInteraction || ev.context || ev.documentId || ev.type}</span>
-                          </span>
-                          <span className="tabular-nums">
-                            {ev.score != null ? `score: ${ev.score.toFixed(3)}` : ev.id}
-                          </span>
-                        </div>
-                        <p className="text-[var(--cm-text)] leading-relaxed">{ev.text}</p>
-                        <div className="pt-1.5 border-t border-[var(--cm-border)] grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
-                          <div className="text-[var(--cm-text-muted)]">
-                            Status: <span className="font-mono text-[var(--cm-success)]">{ev.operationStatus || 'Hindsight recall'}</span>
+                    p.basedOnMemories.map((ev, eIdx) => {
+                      const scorePct =
+                        ev.score != null
+                          ? Math.max(0, Math.min(100, Math.round(ev.score * 100)))
+                          : null;
+                      return (
+                        <div
+                          key={ev.id}
+                          className="cm-surface-secondary cm-list-item-enter p-3.5 space-y-2.5 min-w-0"
+                          style={{ animationDelay: `${Math.min(eIdx, 8) * 35}ms` }}
+                        >
+                          <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 pb-2 border-b border-[var(--cm-border)] text-[11px]">
+                            <div className="min-w-0">
+                              <div className="text-[var(--cm-text-muted)]">Client</div>
+                              <div className="font-medium text-[var(--cm-text)] truncate mt-0.5">
+                                {ev.clientName || client.name}
+                              </div>
+                            </div>
+                            <div className="min-w-0">
+                              <div className="text-[var(--cm-text-muted)]">Source</div>
+                              <div className="font-mono text-[var(--cm-accent)] truncate mt-0.5">
+                                {ev.sourceInteraction || ev.context || ev.documentId || ev.type}
+                              </div>
+                            </div>
+                            <div className="min-w-0">
+                              <div className="text-[var(--cm-text-muted)]">Operation Status</div>
+                              <div className="font-mono text-[var(--cm-success)] truncate mt-0.5">
+                                {ev.operationStatus || 'Hindsight recall'}
+                              </div>
+                            </div>
+                            <div className="min-w-0">
+                              <div className="text-[var(--cm-text-muted)]">Relevance</div>
+                              {scorePct != null && ev.score != null ? (
+                                <div className="flex items-center gap-2 mt-0.5">
+                                  <div className="flex-1 h-1.5 rounded-full bg-[var(--cm-bg)] overflow-hidden">
+                                    <div
+                                      className="h-full rounded-full bg-[var(--cm-accent)]"
+                                      style={{ width: `${scorePct}%` }}
+                                    />
+                                  </div>
+                                  <span className="font-mono tabular-nums text-[var(--cm-text)] shrink-0">
+                                    {ev.score.toFixed(3)}
+                                  </span>
+                                </div>
+                              ) : (
+                                <div className="font-mono text-[var(--cm-text-muted)] truncate mt-0.5">
+                                  {ev.id}
+                                </div>
+                              )}
+                            </div>
                           </div>
-                          <div className="text-[var(--cm-text-secondary)]">
-                            Influence: <span className="text-[var(--cm-text)]">{ev.influenceExplanation || 'Informed proposal scope and budget fit.'}</span>
+                          <p className="text-[var(--cm-text)] leading-relaxed break-words">{ev.text}</p>
+                          <div className="text-[11px] text-[var(--cm-text-secondary)]">
+                            <span className="text-[var(--cm-text-muted)]">Influence: </span>
+                            <span className="text-[var(--cm-text)]">
+                              {ev.influenceExplanation || 'Informed proposal scope and budget fit.'}
+                            </span>
                           </div>
                         </div>
-                      </div>
-                    ))
+                      );
+                    })
                   )}
                 </div>
               )}

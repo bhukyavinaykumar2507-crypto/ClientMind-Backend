@@ -19,6 +19,10 @@ import {
   ShieldAlert,
   Database,
   Sparkles,
+  Users,
+  CalendarClock,
+  MessageSquare,
+  Activity,
 } from 'lucide-react';
 import type { DashboardPayload, HindsightHealthStatus, NavSection } from '../types';
 import { apiRequest, formatDateTime, formatShortDate } from '../lib/api';
@@ -272,46 +276,48 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         {metrics.map((m, idx) => (
           <div
             key={m.label}
-            className={`cm-card cm-card-interactive p-4 flex flex-col justify-between min-w-0 cm-stagger-${Math.min(idx + 1, 6)}`}
+            className={`cm-card cm-card-interactive p-4 flex flex-col justify-between min-h-[108px] min-w-0 cm-stagger-${Math.min(idx + 1, 6)}`}
           >
-            <div className="text-xs font-medium text-[var(--cm-text-muted)] truncate">{m.label}</div>
-            <div
-              className="text-2xl font-display font-bold mt-2 tabular-nums font-mono"
-              style={{
-                color:
-                  m.accent === 'indigo'
-                    ? 'var(--cm-accent)'
-                    : m.accent === 'success'
-                      ? 'var(--cm-success)'
-                      : m.accent === 'warning'
-                        ? 'var(--cm-warning)'
-                        : m.accent === 'ai'
-                          ? 'var(--cm-ai)'
-                          : 'var(--cm-text)',
-              }}
-            >
-              <AnimatedKpiValue value={m.value} />
-            </div>
-            {m.subtext && (
-              <div className="text-[11px] text-[var(--cm-text-muted)] mt-1 truncate">
-                {m.subtext}
+            <div className="text-xs font-medium text-[var(--cm-text-muted)] leading-snug">{m.label}</div>
+            <div className="mt-2.5 space-y-1">
+              <div
+                className="text-2xl font-display font-bold leading-none tabular-nums font-mono"
+                style={{
+                  color:
+                    m.accent === 'indigo'
+                      ? 'var(--cm-accent)'
+                      : m.accent === 'success'
+                        ? 'var(--cm-success)'
+                        : m.accent === 'warning'
+                          ? 'var(--cm-warning)'
+                          : m.accent === 'ai'
+                            ? 'var(--cm-ai)'
+                            : 'var(--cm-text)',
+                }}
+              >
+                <AnimatedKpiValue value={m.value} />
               </div>
-            )}
+              <div className="text-[11px] text-[var(--cm-text-muted)] min-h-[16px] truncate">
+                {m.subtext || ''}
+              </div>
+            </div>
           </div>
         ))}
       </div>
 
       {/* Main Analytics + Insights Split */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-stretch">
         {/* Left 2/3: Hindsight Memory Operations */}
-        <div className="lg:col-span-2 cm-card-elevated p-5 sm:p-6 space-y-5 min-w-0 cm-stagger-2">
+        <div className="lg:col-span-2 cm-card-elevated p-5 sm:p-6 space-y-5 min-w-0 flex flex-col cm-stagger-2">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div className="min-w-0">
               <h2 className="text-base font-semibold text-[var(--cm-text)]">
                 Hindsight Memory Operations
               </h2>
-              <p className="text-xs text-[var(--cm-text-muted)] mt-0.5">
-                Actual recorded Retain ({data.metrics.retainOpsCount ?? data.opBreakdown.find((o) => o.operation === 'Retain')?.total ?? 0}), Recall ({data.metrics.recallOpsCount ?? data.opBreakdown.find((o) => o.operation === 'Recall')?.total ?? 0}), and Reflect ({data.metrics.reflectOpsCount ?? data.opBreakdown.find((o) => o.operation === 'Reflect')?.total ?? 0}) calls
+              <p className="text-xs text-[var(--cm-text-muted)] mt-1 font-mono tabular-nums">
+                Retain: {data.metrics.retainOpsCount ?? data.opBreakdown.find((o) => o.operation === 'Retain')?.total ?? 0}{' '}
+                · Recall: {data.metrics.recallOpsCount ?? data.opBreakdown.find((o) => o.operation === 'Recall')?.total ?? 0}{' '}
+                · Reflect: {data.metrics.reflectOpsCount ?? data.opBreakdown.find((o) => o.operation === 'Reflect')?.total ?? 0}
               </p>
             </div>
             <button
@@ -417,10 +423,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               </div>
             </div>
           ) : (
-            <div className="h-60 w-full">
+            <div className="h-64 w-full mt-auto">
               <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={data.opBreakdown} barGap={6}>
-                  <CartesianGrid strokeDasharray="3 3" stroke={chartColors.grid} />
+                <BarChart data={data.opBreakdown} barGap={6} margin={{ top: 8, right: 8, left: -12, bottom: 0 }}>
+                  <CartesianGrid strokeDasharray="3 3" stroke={chartColors.grid} vertical={false} />
                   <XAxis
                     dataKey="operation"
                     stroke={chartColors.axis}
@@ -436,15 +442,33 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     allowDecimals={false}
                   />
                   <Tooltip
+                    cursor={{
+                      fill: isDark ? 'rgba(99, 102, 241, 0.08)' : 'rgba(79, 70, 229, 0.06)',
+                    }}
                     contentStyle={{
                       backgroundColor: chartColors.tooltipBg,
                       border: `1px solid ${chartColors.tooltipBorder}`,
                       borderRadius: '10px',
                       fontSize: '12px',
                       color: chartColors.tooltipText,
+                      boxShadow: isDark
+                        ? '0 10px 28px rgba(0, 0, 0, 0.35)'
+                        : '0 10px 28px rgba(15, 23, 42, 0.08)',
+                    }}
+                    labelStyle={{
+                      color: chartColors.tooltipText,
+                      fontWeight: 600,
+                      marginBottom: '4px',
+                    }}
+                    itemStyle={{
+                      color: chartColors.tooltipText,
                     }}
                   />
-                  <Legend wrapperStyle={{ fontSize: '11px', color: chartColors.axis }} />
+                  <Legend
+                    iconType="circle"
+                    iconSize={8}
+                    wrapperStyle={{ fontSize: '11px', color: chartColors.axis, paddingTop: '8px' }}
+                  />
                   <Bar
                     dataKey="success"
                     name="Succeeded"
@@ -498,8 +522,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
 
           {data.insights.length === 0 ? (
-            <div className="flex-1 flex items-center justify-center text-xs text-[var(--cm-text-muted)] text-center py-8">
-              Add a client or capture an interaction to generate grounded insights.
+            <div className="flex-1 cm-surface-secondary p-6 flex flex-col items-center justify-center text-center gap-2.5">
+              <div className="w-9 h-9 rounded-xl flex items-center justify-center bg-[var(--cm-ai-soft)] text-[var(--cm-ai)]">
+                <Sparkles className="w-4 h-4" />
+              </div>
+              <p className="text-xs text-[var(--cm-text-muted)] max-w-[220px] leading-relaxed">
+                Add a client or capture an interaction to generate grounded insights.
+              </p>
             </div>
           ) : (
             <div className="divide-y divide-[var(--cm-border)]">
@@ -511,7 +540,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     onSelectClient(ins.clientId);
                     onNavigate(ins.type === 'warning' ? 'proposals' : 'assistant');
                   }}
-                  className="w-full text-left py-3.5 first:pt-1 last:pb-1 px-2.5 -mx-2.5 hover:bg-[var(--cm-bg-secondary)] transition-colors rounded-[10px] flex flex-col gap-1.5 min-w-0"
+                  className="w-full text-left py-3 first:pt-2 last:pb-2 px-2.5 hover:bg-[var(--cm-bg-secondary)] transition-colors rounded-[10px] flex flex-col gap-1.5 min-w-0"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 min-w-0">
                     <span className="text-xs font-semibold text-[var(--cm-accent)] break-words">
@@ -562,7 +591,19 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </button>
           </div>
           {data.riskIndicators.length === 0 ? (
-            <p className="text-xs text-[var(--cm-text-muted)] py-6">No active clients found.</p>
+            <div className="cm-surface-secondary p-6 text-center space-y-2.5">
+              <div className="w-9 h-9 rounded-xl mx-auto flex items-center justify-center bg-[var(--cm-accent-soft)] text-[var(--cm-accent)]">
+                <Users className="w-4 h-4" />
+              </div>
+              <p className="text-xs text-[var(--cm-text-muted)]">No active clients found.</p>
+              <button
+                type="button"
+                onClick={() => onNavigate('clients')}
+                className="cm-btn-secondary px-3 py-1.5 text-xs"
+              >
+                Add First Client
+              </button>
+            </div>
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
@@ -638,8 +679,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </button>
           </div>
           {data.upcomingCommitments.length === 0 ? (
-            <div className="py-6 text-xs text-[var(--cm-text-muted)]">
-              No open commitments yet. Confirmed commitments from interactions appear here.
+            <div className="cm-surface-secondary p-6 text-center space-y-2.5">
+              <div className="w-9 h-9 rounded-xl mx-auto flex items-center justify-center bg-[var(--cm-accent-soft)] text-[var(--cm-accent)]">
+                <CalendarClock className="w-4 h-4" />
+              </div>
+              <p className="text-xs text-[var(--cm-text-muted)] max-w-xs mx-auto leading-relaxed">
+                No open commitments yet. Confirmed commitments extracted from interactions appear here.
+              </p>
             </div>
           ) : (
             <div className="divide-y divide-[var(--cm-border)]">
@@ -667,12 +713,24 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       {/* Recent Interactions + Recent Memory Activity */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <div className="cm-card cm-card-interactive p-5 sm:p-6 min-w-0 cm-stagger-6">
-          <h2 className="text-base font-semibold text-[var(--cm-text)] mb-4">
-            Recent Interactions
-          </h2>
+          <div className="flex items-center justify-between gap-2 mb-4">
+            <h2 className="text-base font-semibold text-[var(--cm-text)]">
+              Recent Interactions
+            </h2>
+            <button
+              type="button"
+              onClick={() => onNavigate('clients')}
+              className="text-xs font-medium text-[var(--cm-accent)] hover:opacity-80 whitespace-nowrap"
+            >
+              Log Interaction
+            </button>
+          </div>
           {data.recentInteractions.length === 0 ? (
-            <div className="py-6 text-xs text-[var(--cm-text-muted)] space-y-3">
-              <p>No interactions captured yet.</p>
+            <div className="cm-surface-secondary p-6 text-center space-y-2.5">
+              <div className="w-9 h-9 rounded-xl mx-auto flex items-center justify-center bg-[var(--cm-accent-soft)] text-[var(--cm-accent)]">
+                <MessageSquare className="w-4 h-4" />
+              </div>
+              <p className="text-xs text-[var(--cm-text-muted)]">No interactions captured yet.</p>
               <button
                 type="button"
                 onClick={() => onNavigate('clients')}
@@ -722,20 +780,34 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </div>
 
         <div className="cm-card cm-card-interactive p-5 sm:p-6 min-w-0 cm-stagger-7">
-          <h2 className="text-base font-semibold text-[var(--cm-text)] mb-4">
-            Recent Hindsight Activity
-          </h2>
+          <div className="flex items-center justify-between gap-2 mb-4">
+            <h2 className="text-base font-semibold text-[var(--cm-text)]">
+              Recent Hindsight Activity
+            </h2>
+            <button
+              type="button"
+              onClick={() => onNavigate('live-memory')}
+              className="text-xs font-medium text-[var(--cm-accent)] hover:opacity-80 whitespace-nowrap"
+            >
+              Live Stream
+            </button>
+          </div>
           {data.recentMemoryActivity.length === 0 ? (
-            <p className="text-xs text-[var(--cm-text-muted)] py-6">
-              No Hindsight API calls logged yet.
-            </p>
+            <div className="cm-surface-secondary p-6 text-center space-y-2.5">
+              <div className="w-9 h-9 rounded-xl mx-auto flex items-center justify-center bg-[var(--cm-ai-soft)] text-[var(--cm-ai)]">
+                <Activity className="w-4 h-4" />
+              </div>
+              <p className="text-xs text-[var(--cm-text-muted)]">
+                No Hindsight API calls logged yet.
+              </p>
+            </div>
           ) : (
             <div className="divide-y divide-[var(--cm-border)]">
               {data.recentMemoryActivity.slice(0, 6).map((op, idx) => (
                 <div
                   key={op.id}
                   style={{ animationDelay: `${idx * 45}ms` }}
-                  className="cm-list-item-enter py-2.5 first:pt-0 last:pb-0 flex items-center justify-between gap-3 text-xs hover:bg-[var(--cm-bg-secondary)]/60 rounded-lg px-1.5 -mx-1.5 transition-colors"
+                  className="cm-list-item-enter py-2.5 first:pt-1 last:pb-1 flex items-center justify-between gap-3 text-xs hover:bg-[var(--cm-bg-secondary)]/60 rounded-lg px-2 transition-colors min-w-0"
                 >
                   <div className="min-w-0">
                     <div className="text-[var(--cm-text)] font-medium truncate">

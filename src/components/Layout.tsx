@@ -339,11 +339,38 @@ export const Layout: React.FC<LayoutProps> = ({
               </button>
             </div>
             {renderNav()}
-            <div className="p-4 border-t border-[var(--cm-border)]">
+            <div className="p-4 border-t border-[var(--cm-border)] space-y-3">
+              <div className="cm-surface-elevated p-3 text-xs text-[var(--cm-text-muted)] space-y-1">
+                <div className="text-[var(--cm-text)] font-semibold truncate">{user.orgName}</div>
+                <div className="truncate">{user.email}</div>
+                <div className="pt-0.5 flex items-center gap-1.5">
+                  <span>Hindsight:</span>
+                  <span
+                    className={`inline-flex items-center gap-1.5 ${
+                      hindsightConnected === true
+                        ? 'text-[var(--cm-success)] font-medium'
+                        : hindsightConnected === false
+                          ? 'text-[var(--cm-warning)] font-medium'
+                          : 'text-[var(--cm-ai)] cm-sync-active'
+                    }`}
+                  >
+                    {hindsightConnected === true && (
+                      <span className="cm-status-pulse text-[var(--cm-success)]" aria-hidden="true" />
+                    )}
+                    <span>
+                      {hindsightConnected === true
+                        ? 'Connected'
+                        : hindsightConnected === false
+                          ? 'Attention Needed'
+                          : 'Checking'}
+                    </span>
+                  </span>
+                </div>
+              </div>
               <button
                 type="button"
                 onClick={onLogout}
-                className="cm-btn-secondary w-full flex items-center justify-center gap-2 px-3 py-2 text-xs"
+                className="cm-btn-secondary w-full flex items-center justify-center gap-2 px-3 py-2 text-xs min-h-[40px]"
               >
                 <LogOut className="w-3.5 h-3.5" />
                 <span>Sign Out</span>
@@ -415,12 +442,12 @@ export const Layout: React.FC<LayoutProps> = ({
 
       {/* Main Column */}
       <div className="flex-1 flex flex-col min-w-0">
-        <header className="h-16 px-4 sm:px-6 border-b border-[var(--cm-border)] bg-[var(--cm-sidebar)] flex items-center justify-between gap-3 shrink-0 transition-colors">
-          <div className="flex items-center gap-3 min-w-0">
+        <header className="h-16 px-3 sm:px-6 border-b border-[var(--cm-border)] bg-[var(--cm-sidebar)] flex items-center justify-between gap-2 sm:gap-3 shrink-0 transition-colors">
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
             <button
               type="button"
               onClick={() => setMobileOpen(true)}
-              className="lg:hidden p-2 -ml-2 text-[var(--cm-text-muted)] hover:text-[var(--cm-text)]"
+              className="lg:hidden p-2 -ml-1.5 text-[var(--cm-text-muted)] hover:text-[var(--cm-text)] rounded-lg shrink-0 min-h-[40px] min-w-[40px] flex items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--cm-accent)]"
               aria-label="Open navigation"
             >
               <Menu className="w-5 h-5" />
@@ -436,7 +463,7 @@ export const Layout: React.FC<LayoutProps> = ({
               {selectedClient && (
                 <>
                   <span className="text-[var(--cm-border)] hidden md:inline">/</span>
-                  <span className="text-[var(--cm-accent)] font-medium truncate hidden md:inline max-w-[160px]">
+                  <span className="text-[var(--cm-accent)] font-medium truncate hidden md:inline max-w-[150px] lg:max-w-[190px]">
                     {selectedClient.name}
                   </span>
                 </>
@@ -444,9 +471,9 @@ export const Layout: React.FC<LayoutProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center gap-2.5 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
             {/* Global Search */}
-            <div ref={searchRef} className="relative hidden md:block w-52 lg:w-64">
+            <div ref={searchRef} className="relative hidden md:block w-48 lg:w-64">
               <Search className="w-3.5 h-3.5 text-[var(--cm-text-muted)] absolute left-3 top-2.5 pointer-events-none" />
               <input
                 value={searchTerm}
@@ -457,7 +484,7 @@ export const Layout: React.FC<LayoutProps> = ({
                 className="cm-input w-full pl-8 pr-3 py-1.5 text-xs"
               />
               {searchOpen && (
-                <div className="cm-card-elevated cm-dropdown-enter absolute left-0 right-0 mt-1.5 z-40 max-h-80 overflow-y-auto p-1.5 space-y-1">
+                <div className="cm-card-elevated cm-dropdown-enter absolute right-0 w-72 lg:w-80 max-w-[90vw] mt-1.5 z-40 max-h-80 overflow-y-auto p-1.5 space-y-1">
                   {searchError ? (
                     <div className="p-3 text-xs text-[var(--cm-error)]">{searchError}</div>
                   ) : searchResults.length === 0 ? (
@@ -613,7 +640,7 @@ export const Layout: React.FC<LayoutProps> = ({
                 id="global-client-selector"
                 value={selectedClientId}
                 onChange={(e) => onSelectClient(e.target.value)}
-                className="cm-input appearance-none text-xs sm:text-sm font-medium pl-3 pr-8 py-1.5 max-w-[165px] sm:max-w-[215px] truncate"
+                className="cm-input appearance-none text-xs sm:text-sm font-medium pl-2.5 sm:pl-3 pr-7 sm:pr-8 py-1.5 max-w-[116px] sm:max-w-[195px] lg:max-w-[225px] truncate min-h-[36px]"
               >
                 {clients.length === 0 ? (
                   <option value="">No active clients</option>
@@ -625,7 +652,7 @@ export const Layout: React.FC<LayoutProps> = ({
                   ))
                 )}
               </select>
-              <ChevronDown className="w-4 h-4 text-[var(--cm-text-muted)] pointer-events-none absolute right-2.5 top-2" />
+              <ChevronDown className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[var(--cm-text-muted)] pointer-events-none absolute right-2 top-2.5" />
             </div>
 
             {/* User Profile Menu */}
@@ -714,8 +741,8 @@ export const Layout: React.FC<LayoutProps> = ({
           </div>
         </header>
 
-        <main className="flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8">
-          <div key={activeSection} className="max-w-7xl mx-auto view-enter">
+        <main className="flex-1 overflow-y-auto overflow-x-hidden p-4 sm:p-6 lg:p-8">
+          <div key={activeSection} className="max-w-7xl mx-auto view-enter min-w-0">
             {children}
           </div>
         </main>

@@ -11,6 +11,8 @@ import {
   Sparkles,
   Search,
   ShieldAlert,
+  ChevronDown,
+  ChevronUp,
 } from 'lucide-react';
 import type {
   ClientRecord,
@@ -62,6 +64,18 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
   const [loadingDetail, setLoadingDetail] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
   const [newlyRetainedId, setNewlyRetainedId] = useState<string | null>(null);
+  const [expandedInteractionIds, setExpandedInteractionIds] = useState<Set<string>>(
+    () => new Set()
+  );
+
+  const toggleInteractionText = (id: string) => {
+    setExpandedInteractionIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
   const [statusBanner, setStatusBanner] = useState<{ type: 'success' | 'error'; text: string } | null>(
     null
   );
@@ -849,7 +863,7 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         {/* Client Directory with Search & Status Filter */}
-        <div className="lg:col-span-4 cm-card p-4 space-y-3 h-fit">
+        <div className="lg:col-span-4 cm-card p-4 space-y-3 h-fit min-w-0">
           <div className="flex items-center justify-between px-1">
             <h2 className="text-sm font-semibold text-[var(--cm-text)]">
               Clients ({directoryClients.length})
@@ -934,26 +948,26 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
         </div>
 
         {/* Selected Client Profile + Capture Interaction */}
-        <div className="lg:col-span-8 space-y-6">
+        <div className="lg:col-span-8 space-y-6 min-w-0">
           {!selectedClient ? (
             <div className="cm-card p-8 text-center text-sm text-[var(--cm-text-muted)]">
               Select a client from the directory to inspect their profile and log interactions.
             </div>
           ) : (
             <>
-              <div className="cm-card p-6 space-y-5">
+              <div className="cm-card p-5 sm:p-6 space-y-5 min-w-0">
                 <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
-                  <div>
-                    <div className="text-xs text-[var(--cm-text-muted)]">
+                  <div className="min-w-0">
+                    <div className="text-xs text-[var(--cm-text-muted)] break-words">
                       {selectedClient.company} · {selectedClient.industry}
                       {selectedClient.isSample ? ' · Demo Sample' : ''}
                       {selectedClient.status === 'archived' ? ' · Archived' : ''}
                     </div>
-                    <h2 className="text-xl font-semibold text-[var(--cm-text)] mt-1">
+                    <h2 className="text-xl font-semibold text-[var(--cm-text)] mt-1 break-words">
                       {selectedClient.name}
                     </h2>
                   </div>
-                  <div className="flex items-center gap-2 shrink-0">
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
                     <button
                       type="button"
                       onClick={() => openEditForm(selectedClient)}
@@ -981,61 +995,105 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
                   </div>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-4 border-t border-[var(--cm-border)] text-xs">
-                  <div>
-                    <span className="text-[var(--cm-text-muted)]">Primary Contact</span>
-                    <div className="text-[var(--cm-text)] mt-1 font-medium">
-                      {selectedClient.contactName}
+                {/* Real Loaded Snapshot Counts */}
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-1">
+                  <div className="cm-surface-secondary px-3.5 py-2.5">
+                    <div className="text-[11px] text-[var(--cm-text-muted)]">Interactions</div>
+                    <div className="text-lg font-mono tabular-nums font-semibold text-[var(--cm-text)] mt-0.5">
+                      {loadingDetail ? '—' : interactions.length}
                     </div>
                   </div>
-                  <div>
-                    <span className="text-[var(--cm-text-muted)]">Stated Budget</span>
-                    <div className="text-[var(--cm-accent)] mt-1 font-mono tabular-nums font-medium">
-                      {selectedClient.budgetAmount || 'Not specified'} ({selectedClient.budgetCurrency})
+                  <div className="cm-surface-secondary px-3.5 py-2.5">
+                    <div className="text-[11px] text-[var(--cm-text-muted)]">Proposals</div>
+                    <div className="text-lg font-mono tabular-nums font-semibold text-[var(--cm-accent)] mt-0.5">
+                      {loadingDetail ? '—' : proposals.length}
                     </div>
                   </div>
-                  <div>
-                    <span className="text-[var(--cm-text-muted)]">Preferred Technologies</span>
-                    <div className="text-[var(--cm-text)] mt-1">
-                      {selectedClient.preferredTechnologies || 'Not specified'}
+                  <div className="cm-surface-secondary px-3.5 py-2.5">
+                    <div className="text-[11px] text-[var(--cm-text-muted)]">Follow-ups</div>
+                    <div className="text-lg font-mono tabular-nums font-semibold text-[var(--cm-secondary-accent)] mt-0.5">
+                      {loadingDetail ? '—' : followups.length}
                     </div>
                   </div>
-                  <div>
-                    <span className="text-[var(--cm-text-muted)]">Next Follow-Up Date</span>
-                    <div className="text-[var(--cm-text)] mt-1 font-mono tabular-nums">
-                      {selectedClient.nextFollowupDate
-                        ? formatShortDate(selectedClient.nextFollowupDate)
-                        : 'Not scheduled'}
+                  <div className="cm-surface-secondary px-3.5 py-2.5">
+                    <div className="text-[11px] text-[var(--cm-text-muted)]">Outcomes</div>
+                    <div className="text-lg font-mono tabular-nums font-semibold text-[var(--cm-ai)] mt-0.5">
+                      {loadingDetail ? '—' : outcomes.length}
                     </div>
                   </div>
-                  <div className="sm:col-span-2">
-                    <span className="text-[var(--cm-text-muted)]">Project Description</span>
-                    <div className="text-[var(--cm-text-secondary)] mt-1">
-                      {selectedClient.projectDescription || 'Not specified'}
+                </div>
+
+                {/* Overview & Commercials */}
+                <div className="space-y-4 pt-4 border-t border-[var(--cm-border)] text-xs">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                    <div className="min-w-0">
+                      <span className="text-[var(--cm-text-muted)]">Primary Contact</span>
+                      <div className="text-[var(--cm-text)] mt-1 font-medium break-words">
+                        {selectedClient.contactName}
+                      </div>
+                      {selectedClient.contactEmail && (
+                        <div className="text-[11px] text-[var(--cm-text-muted)] truncate mt-0.5">
+                          {selectedClient.contactEmail}
+                        </div>
+                      )}
+                    </div>
+                    <div className="min-w-0">
+                      <span className="text-[var(--cm-text-muted)]">Stated Budget</span>
+                      <div className="text-[var(--cm-accent)] mt-1 font-mono tabular-nums font-medium break-words">
+                        {selectedClient.budgetAmount || 'Not specified'} ({selectedClient.budgetCurrency})
+                      </div>
+                    </div>
+                    <div className="min-w-0">
+                      <span className="text-[var(--cm-text-muted)]">Next Follow-Up Date</span>
+                      <div className="text-[var(--cm-text)] mt-1 font-mono tabular-nums">
+                        {selectedClient.nextFollowupDate
+                          ? formatShortDate(selectedClient.nextFollowupDate)
+                          : 'Not scheduled'}
+                      </div>
+                    </div>
+                    <div className="min-w-0">
+                      <span className="text-[var(--cm-text-muted)]">Preferred Technologies</span>
+                      <div className="text-[var(--cm-text)] mt-1 break-words">
+                        {selectedClient.preferredTechnologies || 'Not specified'}
+                      </div>
                     </div>
                   </div>
-                  <div>
-                    <span className="text-[var(--cm-text-muted)]">Business Objectives</span>
-                    <div className="text-[var(--cm-text-secondary)] mt-1">
-                      {selectedClient.objectives || 'Not specified'}
+
+                  {/* Objectives & Requirements */}
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-3 border-t border-[var(--cm-border)]/70">
+                    <div className="min-w-0 md:col-span-2">
+                      <span className="text-[var(--cm-text-muted)]">Project Description</span>
+                      <div className="text-[var(--cm-text-secondary)] mt-1 leading-relaxed break-words">
+                        {selectedClient.projectDescription || 'Not specified'}
+                      </div>
+                    </div>
+                    <div className="min-w-0">
+                      <span className="text-[var(--cm-text-muted)]">Business Objectives</span>
+                      <div className="text-[var(--cm-text-secondary)] mt-1 leading-relaxed break-words">
+                        {selectedClient.objectives || 'Not specified'}
+                      </div>
+                    </div>
+                    <div className="min-w-0">
+                      <span className="text-[var(--cm-text-muted)]">Requirements</span>
+                      <div className="text-[var(--cm-text-secondary)] mt-1 leading-relaxed break-words">
+                        {selectedClient.requirements || 'Not specified'}
+                      </div>
                     </div>
                   </div>
-                  <div>
-                    <span className="text-[var(--cm-text-muted)]">Design & Animation Preferences</span>
-                    <div className="text-[var(--cm-text-secondary)] mt-1">
-                      {selectedClient.designPreferences || 'Not specified'}
+
+                  {/* Preferences */}
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-3 border-t border-[var(--cm-border)]/70">
+                    <div className="min-w-0">
+                      <span className="text-[var(--cm-text-muted)]">Design & Animation Preferences</span>
+                      <div className="text-[var(--cm-text-secondary)] mt-1 leading-relaxed break-words">
+                        {selectedClient.designPreferences || 'Not specified'}
+                      </div>
                     </div>
-                  </div>
-                  <div className="sm:col-span-2">
-                    <span className="text-[var(--cm-text-muted)]">Requirements</span>
-                    <div className="text-[var(--cm-text-secondary)] mt-1">
-                      {selectedClient.requirements || 'Not specified'}
-                    </div>
-                  </div>
-                  <div className="sm:col-span-2">
-                    <span className="text-[var(--cm-text-muted)]">Communication Preferences</span>
-                    <div className="text-[var(--cm-text-secondary)] mt-1">
-                      {selectedClient.communicationPreferences || 'Not specified'}
+                    <div className="min-w-0">
+                      <span className="text-[var(--cm-text-muted)]">Communication Preferences</span>
+                      <div className="text-[var(--cm-text-secondary)] mt-1 leading-relaxed break-words">
+                        {selectedClient.communicationPreferences || 'Not specified'}
+                      </div>
                     </div>
                   </div>
                 </div>
@@ -1371,21 +1429,24 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
                     </p>
                   ) : (
                     <div key="tab-interactions" className="divide-y divide-[var(--cm-border)] cm-tab-panel">
-                      {interactions.map((item, idx) => (
+                      {interactions.map((item, idx) => {
+                        const isLongInt = item.rawContent.length > 280;
+                        const isIntExpanded = expandedInteractionIds.has(item.id);
+                        return (
                         <div
                           key={item.id}
                           style={{ animationDelay: `${Math.min(idx, 6) * 40}ms` }}
-                          className={`cm-list-item-enter py-4 first:pt-0 last:pb-0 space-y-2.5 rounded-xl transition-all ${
-                            newlyRetainedId === item.id ? 'cm-memory-confirmed px-3 -mx-3 border border-[var(--cm-success)]/40' : ''
+                          className={`cm-list-item-enter py-4 first:pt-0 last:pb-0 space-y-2.5 rounded-xl transition-all min-w-0 ${
+                            newlyRetainedId === item.id ? 'cm-memory-confirmed px-3 border border-[var(--cm-success)]/40' : ''
                           }`}
                         >
                           <div className="flex flex-wrap items-center justify-between gap-2">
-                            <div>
-                              <div className="text-sm font-medium text-[var(--cm-text)]">
+                            <div className="min-w-0">
+                              <div className="text-sm font-medium text-[var(--cm-text)] break-words">
                                 {item.title}
                               </div>
-                              <div className="text-xs text-[var(--cm-text-muted)] mt-0.5">
-                                {item.channel} · {formatDateTime(item.createdAt)} ·{' '}
+                              <div className="text-xs text-[var(--cm-text-muted)] mt-0.5 font-mono tabular-nums">
+                                <span className="uppercase">{item.channel}</span> · {formatDateTime(item.createdAt)} ·{' '}
                                 <span
                                   className={
                                     item.hindsightStatus === 'retained'
@@ -1401,7 +1462,7 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
                               <button
                                 type="button"
                                 onClick={() => handleRetryRetain(item.id)}
-                                className="cm-btn-secondary px-2.5 py-1 text-xs flex items-center gap-1.5"
+                                className="cm-btn-secondary px-2.5 py-1 text-xs flex items-center gap-1.5 shrink-0"
                               >
                                 <RotateCw className="w-3 h-3" />
                                 <span>Retry Retain</span>
@@ -1409,9 +1470,32 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
                             )}
                           </div>
 
-                          <p className="text-xs text-[var(--cm-text-secondary)] whitespace-pre-line leading-relaxed">
-                            {item.rawContent}
-                          </p>
+                          <div className="space-y-1">
+                            <p className="text-xs text-[var(--cm-text-secondary)] whitespace-pre-line leading-relaxed break-words">
+                              {isLongInt && !isIntExpanded
+                                ? `${item.rawContent.slice(0, 280)}…`
+                                : item.rawContent}
+                            </p>
+                            {isLongInt && (
+                              <button
+                                type="button"
+                                onClick={() => toggleInteractionText(item.id)}
+                                className="text-[11px] font-medium text-[var(--cm-accent)] hover:opacity-80 inline-flex items-center gap-1"
+                              >
+                                {isIntExpanded ? (
+                                  <>
+                                    <ChevronUp className="w-3 h-3" />
+                                    <span>Collapse notes</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <ChevronDown className="w-3 h-3" />
+                                    <span>Read full interaction</span>
+                                  </>
+                                )}
+                              </button>
+                            )}
+                          </div>
 
                           {item.extractedFacts && (
                             <div className="pt-2 text-xs text-[var(--cm-text-muted)] space-y-1">
@@ -1441,12 +1525,13 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
                           )}
 
                           {item.hindsightError && (
-                            <div className="text-xs text-[var(--cm-error)]">
+                            <div className="text-xs text-[var(--cm-error)] break-words">
                               {item.hindsightError}
                             </div>
                           )}
                         </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   )
                 ) : historyTab === 'proposals' ? (

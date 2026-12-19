@@ -6,6 +6,9 @@ import {
   MinusCircle,
   RefreshCw,
   FlaskConical,
+  ChevronDown,
+  ChevronUp,
+  Clock,
 } from 'lucide-react';
 import type {
   ClientRecord,
@@ -39,7 +42,17 @@ export const EvaluationView: React.FC<EvaluationViewProps> = ({ client, onMemory
   const [lastRunAt, setLastRunAt] = useState<string | null>(null);
   const [running, setRunning] = useState(false);
   const [categoryFilter, setCategoryFilter] = useState('All');
+  const [expandedTestIds, setExpandedTestIds] = useState<Set<string>>(() => new Set());
   const [error, setError] = useState<string | null>(null);
+
+  const toggleTestEvidence = (id: string) => {
+    setExpandedTestIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
 
   // 5-stage live end-to-end verification state
   const [e2eRunning, setE2eRunning] = useState(false);
@@ -153,7 +166,7 @@ export const EvaluationView: React.FC<EvaluationViewProps> = ({ client, onMemory
             Repeatable test suite and 5-stage live proof verifying retain, recall, persistence, reflection, outcome adaptation, isolation, missing-memory guardrails, and failure handling.
           </p>
         </div>
-        <div className="flex items-center gap-2 self-start">
+        <div className="flex flex-wrap items-center gap-2 self-start">
           <button
             type="button"
             onClick={loadLatest}
@@ -339,11 +352,11 @@ export const EvaluationView: React.FC<EvaluationViewProps> = ({ client, onMemory
               </span>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-5 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
               {e2eResult.steps.map((st, idx) => (
                 <div
                   key={st.key}
-                  className="cm-surface-secondary cm-list-item-enter p-3.5 space-y-2 text-xs"
+                  className="cm-surface-secondary cm-list-item-enter p-3.5 space-y-2 text-xs min-w-0"
                   style={{ animationDelay: `${idx * 45}ms` }}
                 >
                   <div className="flex items-center justify-between gap-2">
@@ -373,39 +386,55 @@ export const EvaluationView: React.FC<EvaluationViewProps> = ({ client, onMemory
       </div>
 
       {results.length > 0 && (
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-          <div className="cm-card cm-card-interactive cm-stagger-1 p-4">
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
+          <div className="cm-card cm-card-interactive cm-stagger-1 p-4 min-w-0">
+            <div className="text-xs text-[var(--cm-text-muted)]">Total Executed</div>
+            <div className="text-2xl font-mono tabular-nums font-semibold text-[var(--cm-text)] mt-1">
+              {results.length}
+            </div>
+          </div>
+          <div className="cm-card cm-card-interactive cm-stagger-2 p-4 min-w-0">
             <div className="text-xs text-[var(--cm-text-muted)]">Passed</div>
             <div className="text-2xl font-mono tabular-nums font-semibold text-[var(--cm-success)] mt-1">
               {passed}
             </div>
           </div>
-          <div className="cm-card cm-card-interactive cm-stagger-2 p-4">
+          <div className="cm-card cm-card-interactive cm-stagger-3 p-4 min-w-0">
             <div className="text-xs text-[var(--cm-text-muted)]">Failed</div>
             <div className="text-2xl font-mono tabular-nums font-semibold text-[var(--cm-error)] mt-1">
               {failed}
             </div>
           </div>
-          <div className="cm-card cm-card-interactive cm-stagger-3 p-4">
-            <div className="text-xs text-[var(--cm-text-muted)]">Skipped (Dependent)</div>
+          <div className="cm-card cm-card-interactive cm-stagger-4 p-4 min-w-0">
+            <div className="text-xs text-[var(--cm-text-muted)]">Blocked / Skipped</div>
             <div className="text-2xl font-mono tabular-nums font-semibold text-[var(--cm-warning)] mt-1">
               {skipped}
             </div>
           </div>
-          <div className="cm-card cm-card-interactive cm-stagger-4 p-4">
-            <div className="text-xs text-[var(--cm-text-muted)]">Last Executed</div>
-            <div className="text-xs font-mono tabular-nums text-[var(--cm-text-secondary)] mt-2">
+          <div className="cm-card cm-card-interactive cm-stagger-5 p-4 min-w-0 col-span-2 sm:col-span-1">
+            <div className="text-xs text-[var(--cm-text-muted)] flex items-center gap-1">
+              <Clock className="w-3 h-3 shrink-0" />
+              <span>Last Executed</span>
+            </div>
+            <div className="text-xs font-mono tabular-nums text-[var(--cm-text-secondary)] mt-2 break-words">
               {lastRunAt ? formatDateTime(lastRunAt) : '—'}
             </div>
           </div>
         </div>
       )}
 
-      <div className="cm-card p-6 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[var(--cm-border)]">
-          <h2 className="text-sm font-semibold text-[var(--cm-text)]">
-            10-Case Automated Verification Laboratory
-          </h2>
+      <div className="cm-card p-5 sm:p-6 space-y-4 min-w-0">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pb-3 border-b border-[var(--cm-border)]">
+          <div className="min-w-0">
+            <h2 className="text-sm font-semibold text-[var(--cm-text)]">
+              10-Case Automated Verification Laboratory
+            </h2>
+            {results.length > 0 && (
+              <p className="text-[11px] font-mono tabular-nums text-[var(--cm-text-muted)] mt-0.5">
+                Showing {filteredResults.length} of {results.length} test case(s)
+              </p>
+            )}
+          </div>
           <div className="flex flex-wrap gap-1.5">
             {CATEGORY_FILTERS.map((cat) => {
               const active = categoryFilter === cat;
@@ -414,7 +443,7 @@ export const EvaluationView: React.FC<EvaluationViewProps> = ({ client, onMemory
                   key={cat}
                   type="button"
                   onClick={() => setCategoryFilter(cat)}
-                  className="px-2.5 py-1 text-[11px] font-medium rounded-lg border transition-all active:scale-95"
+                  className="px-2.5 py-1 text-[11px] font-medium rounded-lg border transition-all active:scale-95 whitespace-nowrap"
                   style={{
                     backgroundColor: active ? 'var(--cm-accent-soft)' : 'var(--cm-bg-secondary)',
                     color: active ? 'var(--cm-accent)' : 'var(--cm-text-muted)',
@@ -429,67 +458,111 @@ export const EvaluationView: React.FC<EvaluationViewProps> = ({ client, onMemory
         </div>
 
         {results.length === 0 ? (
-          <div className="py-10 text-center space-y-2">
+          <div className="py-10 text-center space-y-2.5">
+            <div className="w-10 h-10 rounded-xl mx-auto flex items-center justify-center bg-[var(--cm-accent-soft)] text-[var(--cm-accent)]">
+              <FlaskConical className="w-5 h-5" />
+            </div>
             <div className="text-sm font-medium text-[var(--cm-text)]">
               No evaluation run recorded yet
             </div>
-            <p className="text-xs text-[var(--cm-text-muted)] max-w-md mx-auto">
+            <p className="text-xs text-[var(--cm-text-muted)] max-w-md mx-auto leading-relaxed">
               Click "Run 10-Case Evaluation Suite" to test Retention, Recall, Cross-Session Persistence,
               Contextual Reasoning, Outcome Learning, Evidence, Isolation, Failure Handling,
               Hallucination Guardrails, and Repeatability.
             </p>
           </div>
+        ) : filteredResults.length === 0 ? (
+          <div className="py-8 text-center text-xs text-[var(--cm-text-muted)]">
+            No test cases in category "{categoryFilter}".
+          </div>
         ) : (
           <div key={categoryFilter} className="divide-y divide-[var(--cm-border)] cm-tab-panel">
-            {filteredResults.map((tc, idx) => (
-              <div
-                key={tc.id}
-                className="py-4 first:pt-0 last:pb-0 space-y-2 cm-list-item-enter"
-                style={{ animationDelay: `${Math.min(idx, 9) * 30}ms` }}
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2.5">
-                    {tc.status === 'passed' ? (
-                      <CheckCircle2 className="w-4 h-4 text-[var(--cm-success)] shrink-0 cm-badge-enter" />
-                    ) : tc.status === 'failed' ? (
-                      <XCircle className="w-4 h-4 text-[var(--cm-error)] shrink-0 cm-badge-enter" />
-                    ) : (
-                      <MinusCircle className="w-4 h-4 text-[var(--cm-warning)] shrink-0" />
-                    )}
-                    <span className="text-sm font-medium text-[var(--cm-text)]">{tc.name}</span>
+            {filteredResults.map((tc, idx) => {
+              const hasEvidence = Boolean(tc.evidence && tc.evidence.length > 0);
+              const isExpanded = expandedTestIds.has(tc.id);
+              const statusLabel =
+                tc.status === 'passed'
+                  ? 'PASSED'
+                  : tc.status === 'failed'
+                    ? 'FAILED'
+                    : 'BLOCKED / SKIPPED';
+              return (
+                <div
+                  key={tc.id}
+                  className="py-4 first:pt-0 last:pb-0 space-y-2 cm-list-item-enter min-w-0"
+                  style={{ animationDelay: `${Math.min(idx, 9) * 30}ms` }}
+                >
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div className="flex items-start sm:items-center gap-2.5 min-w-0">
+                      {tc.status === 'passed' ? (
+                        <CheckCircle2 className="w-4 h-4 text-[var(--cm-success)] shrink-0 mt-0.5 sm:mt-0 cm-badge-enter" />
+                      ) : tc.status === 'failed' ? (
+                        <XCircle className="w-4 h-4 text-[var(--cm-error)] shrink-0 mt-0.5 sm:mt-0 cm-badge-enter" />
+                      ) : (
+                        <MinusCircle className="w-4 h-4 text-[var(--cm-warning)] shrink-0 mt-0.5 sm:mt-0" />
+                      )}
+                      <span className="text-sm font-medium text-[var(--cm-text)] break-words">
+                        {tc.name}
+                      </span>
+                    </div>
+                    <div className="text-[11px] font-mono tabular-nums text-[var(--cm-text-muted)] pl-6 sm:pl-0 shrink-0">
+                      {tc.category} ·{' '}
+                      <span
+                        className="font-semibold"
+                        style={{
+                          color:
+                            tc.status === 'passed'
+                              ? 'var(--cm-success)'
+                              : tc.status === 'failed'
+                                ? 'var(--cm-error)'
+                                : 'var(--cm-warning)',
+                        }}
+                      >
+                        {statusLabel}
+                      </span>{' '}
+                      · {tc.durationMs}ms
+                      {tc.executedAt ? ` · ${formatDateTime(tc.executedAt)}` : ''}
+                    </div>
                   </div>
-                  <div className="text-xs font-mono tabular-nums text-[var(--cm-text-muted)]">
-                    {tc.category} ·{' '}
-                    <span
-                      style={{
-                        color:
-                          tc.status === 'passed'
-                            ? 'var(--cm-success)'
-                            : tc.status === 'failed'
-                              ? 'var(--cm-error)'
-                              : 'var(--cm-warning)',
-                      }}
-                    >
-                      {tc.status.toUpperCase()}
-                    </span>{' '}
-                    · {tc.durationMs}ms
-                    {tc.executedAt ? ` · ${formatDateTime(tc.executedAt)}` : ''}
-                  </div>
+                  <p className="text-xs text-[var(--cm-text-secondary)] pl-6 leading-relaxed break-words">
+                    {tc.details}
+                  </p>
+                  {hasEvidence && tc.evidence && (
+                    <div className="pl-6 space-y-2">
+                      <button
+                        type="button"
+                        onClick={() => toggleTestEvidence(tc.id)}
+                        className="text-[11px] font-medium text-[var(--cm-accent)] hover:opacity-80 inline-flex items-center gap-1"
+                      >
+                        {isExpanded ? (
+                          <>
+                            <ChevronUp className="w-3.5 h-3.5" />
+                            <span>Hide Evidence ({tc.evidence.length})</span>
+                          </>
+                        ) : (
+                          <>
+                            <ChevronDown className="w-3.5 h-3.5" />
+                            <span>Inspect Evidence ({tc.evidence.length})</span>
+                          </>
+                        )}
+                      </button>
+                      {isExpanded && (
+                        <div className="cm-surface-secondary cm-expand-enter p-3 space-y-1.5 text-[11px] font-mono text-[var(--cm-text-secondary)]">
+                          {tc.evidence.map((ev, i) => (
+                            <div
+                              key={i}
+                              className="break-words whitespace-pre-wrap leading-relaxed border-b last:border-b-0 border-[var(--cm-border)] pb-1.5 last:pb-0"
+                            >
+                              {ev}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
-                <p className="text-xs text-[var(--cm-text-secondary)] pl-6.5 leading-relaxed">
-                  {tc.details}
-                </p>
-                {tc.evidence && tc.evidence.length > 0 && (
-                  <div className="pl-6.5 text-xs text-[var(--cm-text-muted)] font-mono space-y-1">
-                    {tc.evidence.map((ev, i) => (
-                      <div key={i} className="truncate">
-                        Evidence: {ev}
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>

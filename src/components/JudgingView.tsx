@@ -429,9 +429,9 @@ export const JudgingView: React.FC<JudgingViewProps> = ({
                 STATUS: {e2eResult.overallStatus.toUpperCase()} · {formatDateTime(e2eResult.completedAt)}
               </span>
             </div>
-            <div className="grid grid-cols-1 md:grid-cols-5 gap-3 text-xs">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 text-xs">
               {e2eResult.steps.map((st) => (
-                <div key={st.key} className="cm-surface-secondary p-3.5 space-y-1.5">
+                <div key={st.key} className="cm-surface-secondary p-3.5 space-y-1.5 min-w-0">
                   <div className="flex items-center justify-between">
                     <span className="font-mono text-[11px] text-[var(--cm-text-muted)] tabular-nums">
                       0{st.step} · {st.durationMs}ms
@@ -453,7 +453,7 @@ export const JudgingView: React.FC<JudgingViewProps> = ({
             </div>
           </div>
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-5 gap-3 text-xs">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 text-xs">
             {[
               { n: '01', t: 'Retain Interaction', d: 'Captures client requirements into Hindsight with strict client scope tags.' },
               { n: '02', t: 'New Conversation Recall', d: 'Queries Hindsight in a fresh request and grounds the AI answer.' },
@@ -461,7 +461,7 @@ export const JudgingView: React.FC<JudgingViewProps> = ({
               { n: '04', t: 'Hindsight Reflect', d: 'Synthesizes contextual observations across client records.' },
               { n: '05', t: 'Outcome Adaptation', d: 'Retains a rejection outcome and verifies v2 proposal adapts.' },
             ].map((item) => (
-              <div key={item.n} className="cm-surface-secondary p-3.5 space-y-1">
+              <div key={item.n} className="cm-surface-secondary p-3.5 space-y-1 min-w-0">
                 <div className="font-mono text-[11px] text-[var(--cm-accent)]">STAGE {item.n}</div>
                 <div className="font-medium text-[var(--cm-text)]">{item.t}</div>
                 <p className="text-[11px] text-[var(--cm-text-muted)] leading-relaxed">{item.d}</p>

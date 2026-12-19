@@ -215,7 +215,7 @@ export const OutcomesView: React.FC<OutcomesViewProps> = ({
           </div>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-7 gap-2.5">
+        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-7 gap-2.5">
           {loopStages.map((st, idx) => {
             const isSelected = st.stage === selectedStage;
             const borderColor = isSelected
@@ -232,7 +232,7 @@ export const OutcomesView: React.FC<OutcomesViewProps> = ({
                 key={st.key}
                 type="button"
                 onClick={() => setSelectedStage(st.stage)}
-                className={`text-left p-3 rounded-[10px] border transition-all hover:-translate-y-0.5 active:scale-[0.98] flex flex-col justify-between gap-2 cm-stagger-${Math.min(idx + 1, 7)}`}
+                className={`text-left p-3 rounded-[10px] border transition-all hover:-translate-y-0.5 active:scale-[0.98] flex flex-col justify-between gap-2 min-w-0 cm-stagger-${Math.min(idx + 1, 7)}`}
                 style={{
                   backgroundColor: bgColor,
                   borderColor,
