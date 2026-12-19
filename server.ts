@@ -2,10 +2,11 @@ import 'dotenv/config';
 import fs from 'node:fs';
 import path from 'node:path';
 import express from 'express';
-import type { Request, Response } from 'express';
+import type { NextFunction, Request, Response } from 'express';
 import { z } from 'zod';
 import {
   createUserAccount,
+  deleteUserAccountRecords,
   extractBearerUser,
   getEnvPasscode,
   getUserByEmail,
@@ -17,6 +18,7 @@ import {
 import type { AuthenticatedRequest } from './server/auth.ts';
 import {
   db,
+  insertSampleClientsForOrg,
   mapAssistantRow,
   mapBriefRow,
   mapClientRow,
@@ -30,8 +32,10 @@ import {
 } from './server/db.ts';
 import {
   checkHindsightHealth,
+  computeContentHash,
   deleteClientDocumentsFromHindsight,
   getHindsightConfig,
+  isTrivialNoiseContent,
   listClientMemories,
   recallClientMemories,
   reflectClientContext,
@@ -52,10 +56,93 @@ import {
   runEndToEndVerification,
   runEvaluationSuite,
 } from './server/services/evaluationService.ts';
+import {
+  correctMemoryRecord,
+  deleteMemoryRecord,
+  extractStructuredFactCandidates,
+  recordMemoryFactWithContradictionCheck,
+  refreshAndListClientLifecycle,
+  resolveMemoryConflict,
+} from './server/services/memoryLifecycleService.ts';
 import type { ClientRecord, MemoryEvidenceItem, OutcomeLoopStage } from './server/types.ts';
 
 const app = express();
+app.disable('x-powered-by');
 app.set('trust proxy', true);
+
+// Security HTTP headers (compatible with iframe preview environments)
+app.use((_req: Request, res: Response, next: NextFunction) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+  next();
+});
+
+// Origin-restricted CORS middleware
+const ALLOWED_LOCAL_ORIGINS = new Set(['http://localhost:3000', 'http://127.0.0.1:3000']);
+function isAllowedOrigin(origin: string): boolean {
+  if (ALLOWED_LOCAL_ORIGINS.has(origin)) return true;
+  const appUrl = process.env.APP_URL?.trim();
+  if (appUrl && origin === appUrl.replace(/\/$/, '')) return true;
+  try {
+    const parsed = new URL(origin);
+    if (
+      parsed.protocol === 'https:' &&
+      (parsed.hostname.endsWith('.ai.studio') ||
+        parsed.hostname.endsWith('.run.app') ||
+        parsed.hostname === 'localhost')
+    ) {
+      return true;
+    }
+  } catch {
+    return false;
+  }
+  return false;
+}
+
+app.use('/api', (req: Request, res: Response, next: NextFunction) => {
+  const origin = req.headers.origin;
+  if (origin) {
+    if (!isAllowedOrigin(origin)) {
+      res.status(403).json({ error: 'Cross-origin request denied by CORS policy.' });
+      return;
+    }
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Vary', 'Origin');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, DELETE, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+  }
+  if (req.method === 'OPTIONS') {
+    res.status(204).end();
+    return;
+  }
+  next();
+});
+
+// Sliding-window rate limiter for auth and compute-heavy AI/memory endpoints
+const rateBuckets = new Map<string, number[]>();
+function createRateLimiter(bucketName: string, maxRequests: number, windowMs: number) {
+  return (req: Request, res: Response, next: NextFunction) => {
+    const key = `${bucketName}:${req.ip || 'local'}`;
+    const now = Date.now();
+    const cutoff = now - windowMs;
+    const timestamps = (rateBuckets.get(key) || []).filter((t) => t > cutoff);
+    if (timestamps.length >= maxRequests) {
+      res.setHeader('Retry-After', String(Math.ceil(windowMs / 1000)));
+      res.status(429).json({ error: 'Too many requests. Please wait briefly and try again.' });
+      return;
+    }
+    timestamps.push(now);
+    rateBuckets.set(key, timestamps);
+    next();
+  };
+}
+
+app.use('/api/auth', createRateLimiter('auth', 60, 60_000));
+app.use('/api/evaluation', createRateLimiter('eval', 30, 60_000));
+app.use('/api/verification', createRateLimiter('verify', 30, 60_000));
+
 app.use(express.json({ limit: '1mb' }));
 
 function getOwnedClient(clientId: string, userId: string, orgId: string): ClientRecord | null {
@@ -232,6 +319,43 @@ app.post('/api/auth/register', (req: Request, res: Response) => {
   res.status(201).json({ token, user });
 });
 
+app.delete('/api/auth/account', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+  const user = req.user!;
+  const ownedClients = db
+    .prepare('SELECT id FROM clients WHERE owner_user_id = ? AND org_id = ?')
+    .all(user.id, user.orgId) as Array<{ id: string }>;
+
+  let deletedDocsCount = 0;
+  for (const c of ownedClients) {
+    const intDocs = db
+      .prepare('SELECT hindsight_document_id FROM interactions WHERE client_id = ? AND hindsight_document_id IS NOT NULL')
+      .all(c.id) as Array<{ hindsight_document_id: string }>;
+    const outDocs = db
+      .prepare('SELECT hindsight_document_id FROM outcomes WHERE client_id = ? AND hindsight_document_id IS NOT NULL')
+      .all(c.id) as Array<{ hindsight_document_id: string }>;
+    const opDocs = db
+      .prepare('SELECT DISTINCT document_id FROM hindsight_operations WHERE client_id = ? AND document_id IS NOT NULL')
+      .all(c.id) as Array<{ document_id: string }>;
+    const ids = Array.from(
+      new Set([
+        ...intDocs.map((d) => d.hindsight_document_id),
+        ...outDocs.map((d) => d.hindsight_document_id),
+        ...opDocs.map((d) => d.document_id),
+      ])
+    );
+    if (ids.length > 0) {
+      const cleanup = await deleteClientDocumentsFromHindsight({
+        scope: { orgId: user.orgId, userId: user.id, clientId: c.id },
+        documentIds: ids,
+      });
+      deletedDocsCount += cleanup.deleted;
+    }
+  }
+
+  deleteUserAccountRecords(user.id, user.orgId);
+  res.json({ deleted: true, deletedDocsCount });
+});
+
 // ============================================================================
 // Settings & Live System Diagnostics (non-secret only)
 // ============================================================================
@@ -251,6 +375,194 @@ app.get('/api/settings', requireAuth, async (req: AuthenticatedRequest, res: Res
       strategy: 'Bank + Strict Tag Scopes (org + user + client) + Backend Fail-Closed Guard',
       tagsMatch: 'all_strict',
     },
+    securityStatus: {
+      sessionSecretConfigured: Boolean(process.env.SESSION_SECRET?.trim()),
+      corsPolicy: 'Origin-Allowlisted',
+      rateLimiting: 'Active',
+    },
+  });
+});
+
+// ============================================================================
+// Global Search, Notifications & Safe Demo Reset
+// ============================================================================
+app.get('/api/search', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+  const user = req.user!;
+  const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+  if (q.length < 2) {
+    res.json({ results: [] });
+    return;
+  }
+  const like = `%${q}%`;
+
+  const clients = (
+    db
+      .prepare(
+        `SELECT id, name, company, industry, budget_amount, status FROM clients
+         WHERE owner_user_id = ? AND org_id = ?
+           AND (name LIKE ? OR company LIKE ? OR industry LIKE ? OR requirements LIKE ? OR preferred_technologies LIKE ?)
+         ORDER BY updated_at DESC LIMIT 6`
+      )
+      .all(user.id, user.orgId, like, like, like, like, like) as Array<Record<string, unknown>>
+  ).map((c) => ({
+    type: 'client' as const,
+    id: String(c.id),
+    clientId: String(c.id),
+    title: String(c.name),
+    subtitle: `${String(c.company)} · ${String(c.industry)}`,
+    section: 'clients' as const,
+  }));
+
+  const interactions = (
+    db
+      .prepare(
+        `SELECT i.id, i.client_id, i.title, i.channel, c.name as client_name FROM interactions i
+         JOIN clients c ON c.id = i.client_id
+         WHERE i.user_id = ? AND i.org_id = ? AND (i.title LIKE ? OR i.raw_content LIKE ?)
+         ORDER BY i.created_at DESC LIMIT 6`
+      )
+      .all(user.id, user.orgId, like, like) as Array<Record<string, unknown>>
+  ).map((i) => ({
+    type: 'interaction' as const,
+    id: String(i.id),
+    clientId: String(i.client_id),
+    title: String(i.title),
+    subtitle: `${String(i.client_name)} · ${String(i.channel)}`,
+    section: 'clients' as const,
+  }));
+
+  const proposals = (
+    db
+      .prepare(
+        `SELECT p.id, p.client_id, p.title, p.version, c.name as client_name FROM proposals p
+         JOIN clients c ON c.id = p.client_id
+         WHERE p.user_id = ? AND p.org_id = ? AND (p.title LIKE ? OR p.executive_summary LIKE ? OR p.scope LIKE ?)
+         ORDER BY p.created_at DESC LIMIT 5`
+      )
+      .all(user.id, user.orgId, like, like, like) as Array<Record<string, unknown>>
+  ).map((p) => ({
+    type: 'proposal' as const,
+    id: String(p.id),
+    clientId: String(p.client_id),
+    title: `v${Number(p.version)} ${String(p.title)}`,
+    subtitle: `${String(p.client_name)} · Proposal`,
+    section: 'proposals' as const,
+  }));
+
+  res.json({ results: [...clients, ...interactions, ...proposals] });
+});
+
+app.get('/api/notifications', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+  const user = req.user!;
+  const openFollowups = db
+    .prepare(
+      `SELECT f.id, f.client_id, f.title, f.due_date, f.category, c.name as client_name
+       FROM followups f JOIN clients c ON c.id = f.client_id
+       WHERE f.user_id = ? AND f.org_id = ? AND f.status = 'open'
+       ORDER BY COALESCE(f.due_date, '9999-12-31') ASC LIMIT 8`
+    )
+    .all(user.id, user.orgId) as Array<Record<string, unknown>>;
+
+  const failedOps = db
+    .prepare(
+      `SELECT id, client_id, operation, status, error_message, created_at
+       FROM hindsight_operations
+       WHERE user_id = ? AND org_id = ? AND status IN ('error', 'blocked')
+       ORDER BY created_at DESC LIMIT 5`
+    )
+    .all(user.id, user.orgId) as Array<Record<string, unknown>>;
+
+  const unresolvedConflicts = db
+    .prepare(
+      `SELECT mc.id, mc.client_id, mc.fact_key, mc.older_value, mc.newer_value, mc.created_at, c.name as client_name
+       FROM memory_conflicts mc JOIN clients c ON c.id = mc.client_id
+       WHERE mc.user_id = ? AND mc.org_id = ? AND mc.status = 'unresolved'
+       ORDER BY mc.created_at DESC LIMIT 5`
+    )
+    .all(user.id, user.orgId) as Array<Record<string, unknown>>;
+
+  const notifications = [
+    ...unresolvedConflicts.map((cf) => ({
+      id: String(cf.id),
+      type: 'memory_alert' as const,
+      title: `Memory Conflict: ${String(cf.fact_key)} (${String(cf.client_name)})`,
+      detail: `Earlier "${String(cf.older_value)}" vs Newer "${String(cf.newer_value)}" — Review required`,
+      clientId: String(cf.client_id),
+      section: 'memory' as const,
+      timestamp: String(cf.created_at),
+    })),
+    ...failedOps.map((op) => ({
+      id: String(op.id),
+      type: 'memory_alert' as const,
+      title: `Hindsight ${String(op.operation)} ${String(op.status)}`,
+      detail: String(op.error_message || 'Check Hindsight configuration'),
+      clientId: (op.client_id as string | null) ?? null,
+      section: 'memory' as const,
+      timestamp: String(op.created_at),
+    })),
+    ...openFollowups.map((f) => ({
+      id: String(f.id),
+      type: 'followup' as const,
+      title: String(f.title),
+      detail: `${String(f.client_name)}${f.due_date ? ` · Due ${String(f.due_date)}` : ''}`,
+      clientId: String(f.client_id),
+      section: 'followups' as const,
+      timestamp: (f.due_date as string | null) ?? null,
+    })),
+  ];
+
+  res.json({ notifications, unreadCount: notifications.length });
+});
+
+app.post('/api/demo/reset', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+  const user = req.user!;
+  const sampleClients = db
+    .prepare('SELECT id FROM clients WHERE owner_user_id = ? AND org_id = ? AND is_sample = 1')
+    .all(user.id, user.orgId) as Array<{ id: string }>;
+
+  let deletedHindsightDocs = 0;
+  for (const sc of sampleClients) {
+    const intDocs = db
+      .prepare('SELECT hindsight_document_id FROM interactions WHERE client_id = ? AND hindsight_document_id IS NOT NULL')
+      .all(sc.id) as Array<{ hindsight_document_id: string }>;
+    const outDocs = db
+      .prepare('SELECT hindsight_document_id FROM outcomes WHERE client_id = ? AND hindsight_document_id IS NOT NULL')
+      .all(sc.id) as Array<{ hindsight_document_id: string }>;
+    const opDocs = db
+      .prepare('SELECT DISTINCT document_id FROM hindsight_operations WHERE client_id = ? AND document_id IS NOT NULL')
+      .all(sc.id) as Array<{ document_id: string }>;
+    const ids = Array.from(
+      new Set([
+        ...intDocs.map((d) => d.hindsight_document_id),
+        ...outDocs.map((d) => d.hindsight_document_id),
+        ...opDocs.map((d) => d.document_id),
+      ])
+    );
+    if (ids.length > 0) {
+      const cleanup = await deleteClientDocumentsFromHindsight({
+        scope: { orgId: user.orgId, userId: user.id, clientId: sc.id },
+        documentIds: ids,
+      });
+      deletedHindsightDocs += cleanup.deleted;
+    }
+    db.prepare('DELETE FROM hindsight_operations WHERE client_id = ? AND user_id = ? AND org_id = ?').run(
+      sc.id,
+      user.id,
+      user.orgId
+    );
+  }
+
+  db.prepare('DELETE FROM clients WHERE owner_user_id = ? AND org_id = ? AND is_sample = 1').run(
+    user.id,
+    user.orgId
+  );
+  const recreated = insertSampleClientsForOrg(user.orgId, user.id);
+
+  res.json({
+    reset: true,
+    preservedUserClients: true,
+    deletedHindsightDocs,
+    sampleClients: recreated,
   });
 });
 
@@ -288,6 +600,31 @@ app.get('/api/dashboard', requireAuth, (req: AuthenticatedRequest, res: Response
       .all(user.id, user.orgId) as Record<string, unknown>[]
   ).map(mapInteractionRow);
 
+  // Full per-client interaction summary (never truncated by LIMIT 8)
+  const interactionCountsByClient = db
+    .prepare(
+      `SELECT
+        client_id,
+        COUNT(*) as total_cnt,
+        SUM(CASE WHEN hindsight_status = 'retained' THEN 1 ELSE 0 END) as retained_cnt,
+        SUM(CASE WHEN hindsight_status = 'pending' THEN 1 ELSE 0 END) as pending_cnt,
+        SUM(CASE WHEN hindsight_status = 'failed' THEN 1 ELSE 0 END) as failed_cnt
+       FROM interactions
+       WHERE user_id = ? AND org_id = ?
+       GROUP BY client_id`
+    )
+    .all(user.id, user.orgId) as Array<{
+    client_id: string;
+    total_cnt: number;
+    retained_cnt: number;
+    pending_cnt: number;
+    failed_cnt: number;
+  }>;
+
+  const intStatsMap = Object.fromEntries(
+    interactionCountsByClient.map((r) => [r.client_id, r])
+  );
+
   const followups = (
     db
       .prepare(
@@ -296,6 +633,20 @@ app.get('/api/dashboard', requireAuth, (req: AuthenticatedRequest, res: Response
       .all(user.id, user.orgId) as Record<string, unknown>[]
   ).map(mapFollowupRow);
 
+  const openCommitmentsRow = db
+    .prepare("SELECT COUNT(*) as cnt FROM followups WHERE user_id = ? AND org_id = ? AND status = 'open'")
+    .get(user.id, user.orgId) as { cnt: number };
+
+  const openFollowupsByClient = db
+    .prepare(
+      "SELECT client_id, COUNT(*) as cnt FROM followups WHERE user_id = ? AND org_id = ? AND status = 'open' GROUP BY client_id"
+    )
+    .all(user.id, user.orgId) as Array<{ client_id: string; cnt: number }>;
+  const openFollowupCountMap = Object.fromEntries(
+    openFollowupsByClient.map((r) => [r.client_id, Number(r.cnt)])
+  );
+
+  // Recent memory activity rows (for the feed list)
   const memoryOps = (
     db
       .prepare(
@@ -303,6 +654,67 @@ app.get('/api/dashboard', requireAuth, (req: AuthenticatedRequest, res: Response
       )
       .all(user.id, user.orgId) as Record<string, unknown>[]
   ).map(mapOperationRow);
+
+  // Complete aggregated operation counts across ALL recorded workspace Hindsight operations
+  const opCountRows = db
+    .prepare(
+      `SELECT operation, status, COUNT(*) as cnt
+       FROM hindsight_operations
+       WHERE user_id = ? AND org_id = ?
+       GROUP BY operation, status`
+    )
+    .all(user.id, user.orgId) as Array<{ operation: string; status: string; cnt: number }>;
+
+  const pendingRetainInteractionsRow = db
+    .prepare(
+      "SELECT COUNT(*) as cnt FROM interactions WHERE user_id = ? AND org_id = ? AND hindsight_status = 'pending'"
+    )
+    .get(user.id, user.orgId) as { cnt: number };
+
+  const pendingRetainOutcomesRow = db
+    .prepare(
+      "SELECT COUNT(*) as cnt FROM outcomes WHERE user_id = ? AND org_id = ? AND hindsight_status = 'pending'"
+    )
+    .get(user.id, user.orgId) as { cnt: number };
+
+  const pendingRetainsTotal =
+    Number(pendingRetainInteractionsRow?.cnt || 0) + Number(pendingRetainOutcomesRow?.cnt || 0);
+
+  const countFor = (operation: string, status: string) =>
+    opCountRows
+      .filter((r) => r.operation === operation && r.status === status)
+      .reduce((acc, r) => acc + Number(r.cnt), 0);
+
+  const opBreakdown = ['retain', 'recall', 'reflect'].map((op) => {
+    const success = countFor(op, 'success');
+    const failed = countFor(op, 'error');
+    const blockedOrSkipped = countFor(op, 'blocked') + countFor(op, 'skipped');
+    const pending = op === 'retain' ? pendingRetainsTotal : 0;
+    const error = failed + blockedOrSkipped;
+    return {
+      operation: op.charAt(0).toUpperCase() + op.slice(1),
+      success,
+      failed,
+      pending,
+      blockedOrSkipped,
+      error,
+      total: success + failed + blockedOrSkipped + pending,
+    };
+  });
+
+  const operationSummary = opBreakdown.reduce(
+    (acc, item) => ({
+      totalRecorded: acc.totalRecorded + item.total,
+      succeeded: acc.succeeded + item.success,
+      failed: acc.failed + item.failed,
+      pending: acc.pending + item.pending,
+      blockedOrSkipped: acc.blockedOrSkipped + item.blockedOrSkipped,
+    }),
+    { totalRecorded: 0, succeeded: 0, failed: 0, pending: 0, blockedOrSkipped: 0 }
+  );
+
+  // Actual retained memories count: total successful retain ops recorded in backend
+  const retainedSuccessOpsCount = countFor('retain', 'success');
 
   const wonCount =
     proposals.filter((p) => p.status === 'accepted' || p.status === 'won').length +
@@ -315,72 +727,135 @@ app.get('/api/dashboard', requireAuth, (req: AuthenticatedRequest, res: Response
       .length;
 
   const activeOpportunities = activeClients.length;
+  const clientById = Object.fromEntries(clients.map((c) => [c.id, c]));
 
   // Compute AI-generated insights grounded strictly in real records
-  const insights: Array<{ clientId: string; clientName: string; title: string; detail: string; type: string }> = [];
+  const insights: Array<{
+    clientId: string;
+    clientName: string;
+    isSample: boolean;
+    title: string;
+    detail: string;
+    type: string;
+  }> = [];
+
+  const unresolvedConflictRows = db
+    .prepare(
+      `SELECT client_id, fact_key, older_value, newer_value
+       FROM memory_conflicts
+       WHERE user_id = ? AND org_id = ? AND status = 'unresolved'
+       ORDER BY created_at DESC`
+    )
+    .all(user.id, user.orgId) as Array<{
+    client_id: string;
+    fact_key: string;
+    older_value: string;
+    newer_value: string;
+  }>;
+
+  const conflictByClient = new Map<string, (typeof unresolvedConflictRows)[number]>();
+  for (const row of unresolvedConflictRows) {
+    if (!conflictByClient.has(row.client_id)) {
+      conflictByClient.set(row.client_id, row);
+    }
+  }
+
   for (const client of activeClients) {
+    const conflict = conflictByClient.get(client.id);
+    if (conflict) {
+      insights.push({
+        clientId: client.id,
+        clientName: client.name,
+        isSample: client.isSample,
+        title: 'Unresolved Memory Contradiction',
+        detail: `Earlier "${conflict.older_value}" conflicts with newer "${conflict.newer_value}" (${conflict.fact_key}). Review in Memory Explorer.`,
+        type: 'warning',
+      });
+      continue;
+    }
+
     const clientOutcomes = outcomes.filter((o) => o.clientId === client.id);
-    const clientInteractions = interactions.filter((i) => i.clientId === client.id);
+    const stats = intStatsMap[client.id];
+    const totalInteractions = Number(stats?.total_cnt || 0);
+    const retainedCount = Number(stats?.retained_cnt || 0);
+    const failedCount = Number(stats?.failed_cnt || 0);
     const rejected = clientOutcomes.find((o) => o.outcomeType === 'proposal_rejected');
+
     if (rejected) {
       insights.push({
         clientId: client.id,
         clientName: client.name,
+        isSample: client.isSample,
         title: 'Outcome Learning Available',
         detail: `Previous proposal rejected: "${rejected.reason}". Revised proposals should stay within ${client.budgetAmount || 'stated budget'}.`,
         type: 'warning',
       });
-    } else if (clientInteractions.length === 0) {
+    } else if (totalInteractions === 0) {
       insights.push({
         clientId: client.id,
         clientName: client.name,
+        isSample: client.isSample,
         title: 'No Retained Conversations Yet',
         detail: `Capture an interaction for ${client.name} to retain client context in Hindsight.`,
         type: 'action',
       });
-    } else {
-      const retainedCount = clientInteractions.filter((i) => i.hindsightStatus === 'retained').length;
+    } else if (retainedCount === 0 && failedCount > 0) {
       insights.push({
         clientId: client.id,
         clientName: client.name,
+        isSample: client.isSample,
+        title: 'Hindsight Sync Attention Needed',
+        detail: `${failedCount} interaction(s) captured locally but failed Hindsight retention. Retry sync or check Hindsight Cloud credits.`,
+        type: 'warning',
+      });
+    } else {
+      insights.push({
+        clientId: client.id,
+        clientName: client.name,
+        isSample: client.isSample,
         title: 'Context Active in Hindsight',
-        detail: `${retainedCount}/${clientInteractions.length} interaction(s) retained for ${client.name}. Ready for contextual briefs and proposals.`,
+        detail: `${retainedCount}/${totalInteractions} interaction(s) retained for ${client.name}. Ready for contextual briefs and proposals.`,
         type: 'info',
       });
     }
   }
 
-  // Activity by day/operation chart series (real counts from hindsight_operations)
-  const opBreakdown = ['retain', 'recall', 'reflect'].map((op) => ({
-    operation: op.charAt(0).toUpperCase() + op.slice(1),
-    success: memoryOps.filter((m) => m.operation === op && m.status === 'success').length,
-    error: memoryOps.filter((m) => m.operation === op && m.status !== 'success').length,
-  }));
+  const sampleClientsCount = clients.filter((c) => c.isSample).length;
 
-  const clientMap = Object.fromEntries(clients.map((c) => [c.id, c.name]));
+  const retainTotalOps = opBreakdown.find((o) => o.operation === 'Retain')?.total ?? 0;
+  const recallTotalOps = opBreakdown.find((o) => o.operation === 'Recall')?.total ?? 0;
+  const reflectTotalOps = opBreakdown.find((o) => o.operation === 'Reflect')?.total ?? 0;
 
   res.json({
     metrics: {
       totalClients: clients.length,
+      sampleClientsCount,
+      realClientsCount: clients.length - sampleClientsCount,
       activeOpportunities,
       wonProposals: wonCount,
       lostProposals: lostCount,
-      openCommitments: followups.length,
-      retainedMemoriesCount: memoryOps.filter(
-        (m) => m.operation === 'retain' && m.status === 'success'
-      ).length,
+      openCommitments: Number(openCommitmentsRow?.cnt || 0),
+      retainedMemoriesCount: retainedSuccessOpsCount,
+      retainOpsCount: retainTotalOps,
+      recallOpsCount: recallTotalOps,
+      reflectOpsCount: reflectTotalOps,
+      failedOperationsCount: operationSummary.failed,
+      pendingOperationsCount: operationSummary.pending,
     },
     recentInteractions: interactions.map((i) => ({
       ...i,
-      clientName: clientMap[i.clientId] || 'Client',
+      clientName: clientById[i.clientId]?.name || 'Client',
+      isSample: Boolean(clientById[i.clientId]?.isSample),
     })),
     upcomingCommitments: followups.map((f) => ({
       ...f,
-      clientName: clientMap[f.clientId] || 'Client',
+      clientName: clientById[f.clientId]?.name || 'Client',
+      isSample: Boolean(clientById[f.clientId]?.isSample),
     })),
     recentMemoryActivity: memoryOps.map((m) => ({
       ...m,
-      clientName: m.clientId ? clientMap[m.clientId] || 'Client' : 'System',
+      clientName: m.clientId ? clientById[m.clientId]?.name || 'Client' : 'System',
+      isSample: m.clientId ? Boolean(clientById[m.clientId]?.isSample) : false,
     })),
     riskIndicators: activeClients.map((c) => ({
       clientId: c.id,
@@ -388,13 +863,14 @@ app.get('/api/dashboard', requireAuth, (req: AuthenticatedRequest, res: Response
       company: c.company,
       riskLevel: c.riskLevel,
       isSample: c.isSample,
-      openFollowups: followups.filter((f) => f.clientId === c.id).length,
+      openFollowups: openFollowupCountMap[c.id] || 0,
       rejectedOutcomes: outcomes.filter(
         (o) => o.clientId === c.id && (o.outcomeType === 'proposal_rejected' || o.outcomeType === 'deal_lost')
       ).length,
     })),
     insights,
     opBreakdown,
+    operationSummary,
   });
 });
 
@@ -411,21 +887,44 @@ const ClientInputSchema = z.object({
   budgetCurrency: z.string().max(16).optional().default('INR'),
   objectives: z.string().max(1000).optional().default(''),
   requirements: z.string().max(2000).optional().default(''),
+  projectDescription: z.string().max(2000).optional().default(''),
+  preferredTechnologies: z.string().max(800).optional().default(''),
   communicationPreferences: z.string().max(800).optional().default(''),
   designPreferences: z.string().max(800).optional().default(''),
+  nextFollowupDate: z.string().max(40).nullable().optional().default(null),
   riskLevel: z.enum(['low', 'medium', 'high']).optional().default('low'),
 });
 
 app.get('/api/clients', requireAuth, (req: AuthenticatedRequest, res: Response) => {
   const user = req.user!;
-  const includeArchived = req.query.includeArchived === 'true';
+  const statusFilter =
+    req.query.status === 'archived'
+      ? 'archived'
+      : req.query.status === 'all' || req.query.includeArchived === 'true'
+        ? 'all'
+        : 'active';
+  const search = typeof req.query.search === 'string' ? req.query.search.trim() : '';
+
+  const conditions = ['owner_user_id = ?', 'org_id = ?'];
+  const params: (string | number)[] = [user.id, user.orgId];
+
+  if (statusFilter === 'active') {
+    conditions.push("status = 'active'");
+  } else if (statusFilter === 'archived') {
+    conditions.push("status = 'archived'");
+  }
+
+  if (search) {
+    const like = `%${search}%`;
+    conditions.push(
+      '(name LIKE ? OR company LIKE ? OR industry LIKE ? OR contact_name LIKE ? OR preferred_technologies LIKE ? OR requirements LIKE ?)'
+    );
+    params.push(like, like, like, like, like, like);
+  }
+
   const rows = db
-    .prepare(
-      includeArchived
-        ? 'SELECT * FROM clients WHERE owner_user_id = ? AND org_id = ? ORDER BY updated_at DESC'
-        : "SELECT * FROM clients WHERE owner_user_id = ? AND org_id = ? AND status = 'active' ORDER BY updated_at DESC"
-    )
-    .all(user.id, user.orgId) as Record<string, unknown>[];
+    .prepare(`SELECT * FROM clients WHERE ${conditions.join(' AND ')} ORDER BY updated_at DESC`)
+    .all(...params) as Record<string, unknown>[];
 
   res.json({ clients: rows.map(mapClientRow) });
 });
@@ -445,9 +944,10 @@ app.post('/api/clients', requireAuth, async (req: AuthenticatedRequest, res: Res
   db.prepare(
     `INSERT INTO clients (
       id, org_id, owner_user_id, name, company, industry, contact_name, contact_email,
-      budget_amount, budget_currency, objectives, requirements, communication_preferences,
-      design_preferences, status, is_sample, risk_level, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', 0, ?, ?, ?)`
+      budget_amount, budget_currency, objectives, requirements, project_description,
+      preferred_technologies, communication_preferences, design_preferences, next_followup_date,
+      status, is_sample, risk_level, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', 0, ?, ?, ?)`
   ).run(
     id,
     user.orgId,
@@ -461,8 +961,11 @@ app.post('/api/clients', requireAuth, async (req: AuthenticatedRequest, res: Res
     d.budgetCurrency.trim(),
     d.objectives.trim(),
     d.requirements.trim(),
+    d.projectDescription.trim(),
+    d.preferredTechnologies.trim(),
     d.communicationPreferences.trim(),
     d.designPreferences.trim(),
+    d.nextFollowupDate || null,
     d.riskLevel,
     now,
     now
@@ -473,6 +976,8 @@ app.post('/api/clients', requireAuth, async (req: AuthenticatedRequest, res: Res
     `Client Profile Created: ${d.name} (${d.company}) in ${d.industry}.`,
     `Primary Contact: ${d.contactName}.`,
     d.budgetAmount ? `Budget: ${d.budgetAmount} (${d.budgetCurrency}).` : '',
+    d.projectDescription ? `Project Description: ${d.projectDescription}.` : '',
+    d.preferredTechnologies ? `Preferred Technologies: ${d.preferredTechnologies}.` : '',
     d.objectives ? `Objectives: ${d.objectives}.` : '',
     d.requirements ? `Requirements: ${d.requirements}.` : '',
     d.designPreferences ? `Design Preferences: ${d.designPreferences}.` : '',
@@ -528,14 +1033,20 @@ app.get('/api/clients/:id', requireAuth, (req: AuthenticatedRequest, res: Respon
       .all(client.id, user.orgId) as Record<string, unknown>[]
   ).map(mapFollowupRow);
 
-  res.json({ client, interactions, proposals, outcomes, followups });
+  const briefs = (
+    db
+      .prepare('SELECT * FROM meeting_briefs WHERE client_id = ? AND org_id = ? ORDER BY created_at DESC')
+      .all(client.id, user.orgId) as Record<string, unknown>[]
+  ).map(mapBriefRow);
+
+  res.json({ client, interactions, proposals, outcomes, followups, briefs });
 });
 
 const ClientPatchSchema = ClientInputSchema.partial().extend({
   status: z.enum(['active', 'archived']).optional(),
 });
 
-app.patch('/api/clients/:id', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+app.patch('/api/clients/:id', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
   const user = req.user!;
   const client = getOwnedClient(String(req.params.id), user.id, user.orgId);
   if (!client) {
@@ -556,7 +1067,9 @@ app.patch('/api/clients/:id', requireAuth, (req: AuthenticatedRequest, res: Resp
     `UPDATE clients SET
       name = ?, company = ?, industry = ?, contact_name = ?, contact_email = ?,
       budget_amount = ?, budget_currency = ?, objectives = ?, requirements = ?,
-      communication_preferences = ?, design_preferences = ?, status = ?, risk_level = ?, updated_at = ?
+      project_description = ?, preferred_technologies = ?,
+      communication_preferences = ?, design_preferences = ?, next_followup_date = ?,
+      status = ?, risk_level = ?, updated_at = ?
      WHERE id = ? AND owner_user_id = ? AND org_id = ?`
   ).run(
     d.name ?? client.name,
@@ -568,8 +1081,11 @@ app.patch('/api/clients/:id', requireAuth, (req: AuthenticatedRequest, res: Resp
     d.budgetCurrency ?? client.budgetCurrency,
     d.objectives ?? client.objectives,
     d.requirements ?? client.requirements,
+    d.projectDescription ?? client.projectDescription,
+    d.preferredTechnologies ?? client.preferredTechnologies,
     d.communicationPreferences ?? client.communicationPreferences,
     d.designPreferences ?? client.designPreferences,
+    d.nextFollowupDate !== undefined ? d.nextFollowupDate : client.nextFollowupDate,
     d.status ?? client.status,
     d.riskLevel ?? client.riskLevel,
     now,
@@ -578,7 +1094,43 @@ app.patch('/api/clients/:id', requireAuth, (req: AuthenticatedRequest, res: Resp
     user.orgId
   );
 
-  res.json({ client: getOwnedClient(client.id, user.id, user.orgId) });
+  const updated = getOwnedClient(client.id, user.id, user.orgId)!;
+
+  // Retain meaningful profile updates in Hindsight (skipped automatically if unchanged by content-hash dedupe)
+  let hindsightResult = null;
+  if (
+    d.budgetAmount !== undefined ||
+    d.requirements !== undefined ||
+    d.preferredTechnologies !== undefined ||
+    d.projectDescription !== undefined ||
+    d.designPreferences !== undefined ||
+    d.objectives !== undefined
+  ) {
+    const profileSnapshot = [
+      `Client Profile Updated: ${updated.name} (${updated.company}) in ${updated.industry}.`,
+      updated.budgetAmount ? `Budget: ${updated.budgetAmount} (${updated.budgetCurrency}).` : '',
+      updated.projectDescription ? `Project Description: ${updated.projectDescription}.` : '',
+      updated.preferredTechnologies ? `Preferred Technologies: ${updated.preferredTechnologies}.` : '',
+      updated.objectives ? `Objectives: ${updated.objectives}.` : '',
+      updated.requirements ? `Requirements: ${updated.requirements}.` : '',
+      updated.designPreferences ? `Design Preferences: ${updated.designPreferences}.` : '',
+    ]
+      .filter(Boolean)
+      .join('\n');
+
+    hindsightResult = await retainClientMemory({
+      scope: { orgId: user.orgId, userId: user.id, clientId: updated.id },
+      clientName: updated.name,
+      content: profileSnapshot,
+      context: `Updated client profile for ${updated.name}`,
+      category: 'profile',
+      sourceType: 'profile',
+      sourceId: `${updated.id}-${Date.now()}`,
+      timestamp: now,
+    });
+  }
+
+  res.json({ client: updated, hindsightResult });
 });
 
 app.delete('/api/clients/:id', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
@@ -619,6 +1171,16 @@ app.delete('/api/clients/:id', requireAuth, async (req: AuthenticatedRequest, re
     documentIds: docIds,
   });
 
+  db.prepare('DELETE FROM hindsight_operations WHERE client_id = ? AND user_id = ? AND org_id = ?').run(
+    client.id,
+    user.id,
+    user.orgId
+  );
+  db.prepare('DELETE FROM evaluation_runs WHERE client_id = ? AND user_id = ? AND org_id = ?').run(
+    client.id,
+    user.id,
+    user.orgId
+  );
   db.prepare('DELETE FROM clients WHERE id = ? AND owner_user_id = ? AND org_id = ?').run(
     client.id,
     user.id,
@@ -629,12 +1191,12 @@ app.delete('/api/clients/:id', requireAuth, async (req: AuthenticatedRequest, re
 });
 
 // ============================================================================
-// Interaction Capture -> AI Fact Extraction -> Hindsight Retain
+// Interaction Capture -> Noise/Dedupe Check -> Fact Extraction -> Hindsight Retain
 // ============================================================================
 const InteractionInputSchema = z.object({
   channel: z.enum(['meeting', 'call', 'email', 'chat', 'note']).default('meeting'),
   title: z.string().min(1).max(160),
-  rawContent: z.string().min(5).max(10000),
+  rawContent: z.string().min(2).max(10000),
 });
 
 app.get('/api/clients/:id/interactions', requireAuth, (req: AuthenticatedRequest, res: Response) => {
@@ -661,6 +1223,40 @@ app.post('/api/clients/:id/interactions', requireAuth, async (req: Authenticated
   const parsed = InteractionInputSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: 'Invalid interaction data', details: parsed.error.flatten() });
+    return;
+  }
+
+  // Non-trivial noise guard
+  const noiseCheck = isTrivialNoiseContent(parsed.data.rawContent);
+  if (noiseCheck.trivial) {
+    res.status(400).json({
+      error: noiseCheck.reason || 'Interaction content is too trivial to store as client memory.',
+      skippedAsNoise: true,
+    });
+    return;
+  }
+
+  // Content-hash idempotency / duplicate interaction check for this client
+  const contentHash = computeContentHash(`${parsed.data.title}::${parsed.data.rawContent}`);
+  const existingDup = db
+    .prepare('SELECT * FROM interactions WHERE client_id = ? AND org_id = ? AND content_hash = ? LIMIT 1')
+    .get(client.id, user.orgId, contentHash) as Record<string, unknown> | undefined;
+
+  if (existingDup) {
+    const mappedExisting = mapInteractionRow(existingDup);
+    res.status(200).json({
+      interaction: mappedExisting,
+      deduplicated: true,
+      hindsight: {
+        success: mappedExisting.hindsightStatus === 'retained',
+        deduplicated: true,
+        documentId: mappedExisting.hindsightDocumentId || '',
+        bankId: getHindsightConfig().bankId,
+        itemsCount: 0,
+        error: mappedExisting.hindsightError ?? undefined,
+      },
+      createdFollowupsCount: 0,
+    });
     return;
   }
 
@@ -704,9 +1300,9 @@ app.post('/api/clients/:id/interactions', requireAuth, async (req: Authenticated
 
   db.prepare(
     `INSERT INTO interactions (
-      id, client_id, org_id, user_id, channel, title, raw_content,
+      id, client_id, org_id, user_id, channel, title, raw_content, content_hash,
       extracted_facts_json, hindsight_status, hindsight_document_id, hindsight_error, created_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   ).run(
     interactionId,
     client.id,
@@ -715,6 +1311,7 @@ app.post('/api/clients/:id/interactions', requireAuth, async (req: Authenticated
     parsed.data.channel,
     parsed.data.title.trim(),
     parsed.data.rawContent.trim(),
+    contentHash,
     extractedFacts ? JSON.stringify(extractedFacts) : null,
     hindsightStatus,
     retainRes.documentId,
@@ -751,6 +1348,38 @@ app.post('/api/clients/:id/interactions', requireAuth, async (req: Authenticated
     }
   }
 
+  // 4. Record structured memory provenance & run contradiction check
+  const sourceTypeMap = {
+    meeting: 'meeting',
+    call: 'conversation',
+    email: 'conversation',
+    chat: 'conversation',
+    note: 'user_note',
+  } as const;
+  const candidates = extractStructuredFactCandidates({
+    rawText: parsed.data.rawContent,
+    extractedFacts,
+  });
+  const conflictsDetected = [];
+  for (const cand of candidates) {
+    const lc = recordMemoryFactWithContradictionCheck({
+      scope: { orgId: user.orgId, userId: user.id, clientId: client.id },
+      factKey: cand.factKey,
+      factValue: cand.factValue,
+      category: cand.category,
+      sourceType: sourceTypeMap[parsed.data.channel] || 'conversation',
+      sourceLabel: `${parsed.data.channel}: ${parsed.data.title.trim()}`,
+      sourceId: interactionId,
+      hindsightDocumentId: retainRes.documentId,
+      hindsightStatus: hindsightStatus,
+      freshnessStatus: cand.freshnessStatus,
+      expiresAt: cand.expiresAt ?? null,
+    });
+    if (lc.conflictDetected) {
+      conflictsDetected.push(lc.conflictDetected);
+    }
+  }
+
   // Update client timestamp
   db.prepare('UPDATE clients SET updated_at = ? WHERE id = ?').run(now, client.id);
 
@@ -763,6 +1392,7 @@ app.post('/api/clients/:id/interactions', requireAuth, async (req: Authenticated
     interaction: mapInteractionRow(savedRow),
     hindsight: retainRes,
     createdFollowupsCount: createdFollowups.length,
+    conflictsDetected,
     providerInfo,
     llmWarning,
   });
@@ -811,6 +1441,14 @@ app.post(
       interaction.id
     );
 
+    if (retainRes.success) {
+      db.prepare(
+        `UPDATE memory_records
+         SET hindsight_status = 'retained', hindsight_document_id = ?, updated_at = ?
+         WHERE source_id = ? AND client_id = ? AND org_id = ? AND hindsight_status != 'retained'`
+      ).run(retainRes.documentId, new Date().toISOString(), interaction.id, client.id, user.orgId);
+    }
+
     const updated = db.prepare('SELECT * FROM interactions WHERE id = ?').get(interaction.id) as Record<
       string,
       unknown
@@ -844,7 +1482,31 @@ const AssistantAskSchema = z.object({
   question: z.string().min(2).max(2000),
   includeComparison: z.boolean().optional().default(true),
   useReflect: z.boolean().optional().default(true),
+  bypassDisambiguation: z.boolean().optional().default(false),
 });
+
+function detectClientMismatch(
+  question: string,
+  activeClient: ClientRecord,
+  ownedClients: Array<{ id: string; name: string; company: string }>
+): Array<{ id: string; name: string; company: string }> {
+  const qLower = question.toLowerCase();
+  const activeLower = activeClient.name.toLowerCase();
+  if (qLower.includes(activeLower)) return [];
+
+  const mentionedOthers = ownedClients.filter((c) => {
+    if (c.id === activeClient.id) return false;
+    const cName = c.name.trim().toLowerCase();
+    const firstWord = cName.split(/\s+/)[0] || '';
+    if (qLower.includes(cName)) return true;
+    if (firstWord.length >= 4 && new RegExp(`\\b${firstWord.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(qLower)) {
+      return !activeLower.includes(firstWord);
+    }
+    return false;
+  });
+
+  return mentionedOthers;
+}
 
 app.post('/api/clients/:id/assistant', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
   const user = req.user!;
@@ -860,10 +1522,31 @@ app.post('/api/clients/:id/assistant', requireAuth, async (req: AuthenticatedReq
     return;
   }
 
+  const questionText = parsed.data.question.trim();
+
+  if (!parsed.data.bypassDisambiguation) {
+    const ownedClients = db
+      .prepare("SELECT id, name, company FROM clients WHERE owner_user_id = ? AND org_id = ? AND status = 'active'")
+      .all(user.id, user.orgId) as Array<{ id: string; name: string; company: string }>;
+    const mismatched = detectClientMismatch(questionText, client, ownedClients);
+    if (mismatched.length > 0) {
+      res.json({
+        clarificationNeeded: true,
+        activeClient: { id: client.id, name: client.name },
+        candidateClients: [
+          { id: client.id, name: client.name, company: client.company },
+          ...mismatched,
+        ],
+        question: questionText,
+        message: `You currently have "${client.name}" selected, but your question mentions "${mismatched.map((m) => m.name).join('", "')}". Switch to the mentioned client or confirm querying ${client.name} to preserve strict client memory isolation.`,
+      });
+      return;
+    }
+  }
+
   const scope = { orgId: user.orgId, userId: user.id, clientId: client.id };
   const userMsgId = newId('msg');
   const now = new Date().toISOString();
-  const questionText = parsed.data.question.trim();
 
   db.prepare(
     `INSERT INTO assistant_messages (
@@ -1087,18 +1770,20 @@ app.post(
 app.get('/api/memory/explorer', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
   const user = req.user!;
   const clientId = typeof req.query.clientId === 'string' ? req.query.clientId : '';
+  const limit = Math.min(Math.max(Number(req.query.limit || 20), 1), 100);
+  const offset = Math.max(Number(req.query.offset || 0), 0);
   const health = await checkHindsightHealth({ orgId: user.orgId, userId: user.id });
 
   const ops = (
     clientId
       ? (db
           .prepare(
-            'SELECT * FROM hindsight_operations WHERE user_id = ? AND org_id = ? AND (client_id = ? OR client_id IS NULL) ORDER BY created_at DESC LIMIT 40'
+            'SELECT * FROM hindsight_operations WHERE user_id = ? AND org_id = ? AND (client_id = ? OR client_id IS NULL) ORDER BY created_at DESC LIMIT 60'
           )
           .all(user.id, user.orgId, clientId) as Record<string, unknown>[])
       : (db
           .prepare(
-            'SELECT * FROM hindsight_operations WHERE user_id = ? AND org_id = ? ORDER BY created_at DESC LIMIT 40'
+            'SELECT * FROM hindsight_operations WHERE user_id = ? AND org_id = ? ORDER BY created_at DESC LIMIT 60'
           )
           .all(user.id, user.orgId) as Record<string, unknown>[])
   ).map(mapOperationRow);
@@ -1107,6 +1792,9 @@ app.get('/api/memory/explorer', requireAuth, async (req: AuthenticatedRequest, r
     success: false,
     items: [],
     total: 0,
+    limit,
+    offset,
+    hasMore: false,
     error: clientId ? undefined : 'Select a client to inspect their isolated Hindsight memories.',
   };
 
@@ -1118,7 +1806,8 @@ app.get('/api/memory/explorer', requireAuth, async (req: AuthenticatedRequest, r
     }
     memoriesResult = await listClientMemories({
       scope: { orgId: user.orgId, userId: user.id, clientId: client.id },
-      limit: 50,
+      limit,
+      offset,
     });
   }
 
@@ -1126,6 +1815,12 @@ app.get('/api/memory/explorer', requireAuth, async (req: AuthenticatedRequest, r
     health,
     memories: memoriesResult.items,
     totalMemories: memoriesResult.total,
+    pagination: {
+      limit: memoriesResult.limit,
+      offset: memoriesResult.offset,
+      total: memoriesResult.total,
+      hasMore: memoriesResult.hasMore,
+    },
     memoriesError: memoriesResult.error,
     operations: ops,
   });
@@ -1183,6 +1878,201 @@ app.post('/api/memory/reflect-test', requireAuth, async (req: AuthenticatedReque
 
   res.json(reflectRes);
 });
+
+// ============================================================================
+// Memory Provenance, Expiry, Contradiction Detection & Human Review
+// ============================================================================
+app.get(
+  '/api/clients/:id/memory-lifecycle',
+  requireAuth,
+  (req: AuthenticatedRequest, res: Response) => {
+    const user = req.user!;
+    const client = getOwnedClient(String(req.params.id), user.id, user.orgId);
+    if (!client) {
+      res.status(404).json({ error: 'Client not found' });
+      return;
+    }
+    const lifecycle = refreshAndListClientLifecycle({
+      orgId: user.orgId,
+      userId: user.id,
+      clientId: client.id,
+    });
+    res.json(lifecycle);
+  }
+);
+
+const CreateLifecycleRecordSchema = z.object({
+  factKey: z.string().min(2).max(64),
+  factValue: z.string().min(3).max(2000),
+  category: z.string().max(40).default('general'),
+  sourceType: z
+    .enum(['conversation', 'meeting', 'proposal', 'user_note', 'imported_document', 'outcome', 'profile'])
+    .default('user_note'),
+  sourceLabel: z.string().max(160).optional(),
+  freshnessStatus: z.enum(['current', 'temporary', 'historical']).default('current'),
+  ttlDays: z.number().int().min(1).max(3650).nullable().optional(),
+});
+
+app.post(
+  '/api/clients/:id/memory-lifecycle',
+  requireAuth,
+  async (req: AuthenticatedRequest, res: Response) => {
+    const user = req.user!;
+    const client = getOwnedClient(String(req.params.id), user.id, user.orgId);
+    if (!client) {
+      res.status(404).json({ error: 'Client not found' });
+      return;
+    }
+    const parsed = CreateLifecycleRecordSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid memory provenance payload' });
+      return;
+    }
+
+    const scope = { orgId: user.orgId, userId: user.id, clientId: client.id };
+    const sourceId = newId('prov');
+    const expiresAt = parsed.data.ttlDays
+      ? new Date(Date.now() + parsed.data.ttlDays * 86400_000).toISOString()
+      : null;
+
+    const retainRes = await retainClientMemory({
+      scope,
+      clientName: client.name,
+      content: `${parsed.data.factKey}: ${parsed.data.factValue.trim()} (Source: ${parsed.data.sourceLabel || parsed.data.sourceType})`,
+      context: `provenance:${parsed.data.factKey}`,
+      category: parsed.data.category,
+      sourceType: 'assistant_note',
+      sourceId,
+      allowDuplicate: true,
+    });
+
+    const out = recordMemoryFactWithContradictionCheck({
+      scope,
+      factKey: parsed.data.factKey.trim(),
+      factValue: parsed.data.factValue.trim(),
+      category: parsed.data.category,
+      sourceType: parsed.data.sourceType,
+      sourceLabel: parsed.data.sourceLabel?.trim() || `${parsed.data.sourceType} entry`,
+      sourceId,
+      hindsightDocumentId: retainRes.documentId,
+      hindsightStatus: retainRes.success ? 'retained' : 'failed',
+      freshnessStatus: parsed.data.freshnessStatus,
+      expiresAt,
+      verifiedByHuman: true,
+    });
+
+    res.status(201).json({
+      record: out.record,
+      conflictDetected: out.conflictDetected,
+      hindsight: retainRes,
+    });
+  }
+);
+
+const UpdateLifecycleRecordSchema = z.object({
+  factValue: z.string().min(2).max(2000).optional(),
+  freshnessStatus: z
+    .enum(['current', 'historical', 'temporary', 'expired', 'outdated', 'unverified'])
+    .optional(),
+  expiresAt: z.string().nullable().optional(),
+  verifiedByHuman: z.boolean().optional(),
+  confidenceNote: z.string().max(400).optional(),
+});
+
+app.patch(
+  '/api/clients/:id/memory-lifecycle/:recordId',
+  requireAuth,
+  async (req: AuthenticatedRequest, res: Response) => {
+    const user = req.user!;
+    const client = getOwnedClient(String(req.params.id), user.id, user.orgId);
+    if (!client) {
+      res.status(404).json({ error: 'Client not found' });
+      return;
+    }
+    const parsed = UpdateLifecycleRecordSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid memory update payload' });
+      return;
+    }
+
+    const result = await correctMemoryRecord({
+      scope: { orgId: user.orgId, userId: user.id, clientId: client.id },
+      clientName: client.name,
+      recordId: String(req.params.recordId),
+      ...parsed.data,
+    });
+
+    if (!result.record) {
+      res.status(404).json({ error: 'Memory record not found' });
+      return;
+    }
+
+    res.json(result);
+  }
+);
+
+app.delete(
+  '/api/clients/:id/memory-lifecycle/:recordId',
+  requireAuth,
+  async (req: AuthenticatedRequest, res: Response) => {
+    const user = req.user!;
+    const client = getOwnedClient(String(req.params.id), user.id, user.orgId);
+    if (!client) {
+      res.status(404).json({ error: 'Client not found' });
+      return;
+    }
+    const result = await deleteMemoryRecord({
+      scope: { orgId: user.orgId, userId: user.id, clientId: client.id },
+      recordId: String(req.params.recordId),
+    });
+    if (!result.deleted) {
+      res.status(404).json({ error: 'Memory record not found' });
+      return;
+    }
+    res.json(result);
+  }
+);
+
+const ResolveConflictSchema = z.object({
+  resolution: z.enum(['kept_newer', 'kept_older', 'merged_custom', 'dismissed']),
+  customValue: z.string().max(2000).optional(),
+  resolutionNote: z.string().max(400).optional(),
+});
+
+app.post(
+  '/api/clients/:id/memory-conflicts/:conflictId/resolve',
+  requireAuth,
+  async (req: AuthenticatedRequest, res: Response) => {
+    const user = req.user!;
+    const client = getOwnedClient(String(req.params.id), user.id, user.orgId);
+    if (!client) {
+      res.status(404).json({ error: 'Client not found' });
+      return;
+    }
+    const parsed = ResolveConflictSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid conflict resolution payload' });
+      return;
+    }
+
+    const result = await resolveMemoryConflict({
+      scope: { orgId: user.orgId, userId: user.id, clientId: client.id },
+      clientName: client.name,
+      conflictId: String(req.params.conflictId),
+      resolution: parsed.data.resolution,
+      customValue: parsed.data.customValue,
+      resolutionNote: parsed.data.resolutionNote,
+      resolvedByEmail: user.email,
+    });
+
+    if (!result.conflict) {
+      res.status(404).json({ error: 'Memory conflict not found' });
+      return;
+    }
+
+    res.json(result);
+  }
+);
 
 // ============================================================================
 // AI Meeting Brief Generator
@@ -2198,11 +3088,13 @@ app.post('/api/quick-memory', requireAuth, async (req: AuthenticatedRequest, res
     timestamp: now,
   });
 
+  const contentHash = computeContentHash(rawText);
+
   db.prepare(
     `INSERT INTO interactions (
-      id, client_id, org_id, user_id, channel, title, raw_content,
+      id, client_id, org_id, user_id, channel, title, raw_content, content_hash,
       extracted_facts_json, hindsight_status, hindsight_document_id, hindsight_error, created_at
-    ) VALUES (?, ?, ?, ?, 'note', ?, ?, ?, ?, ?, ?, ?)`
+    ) VALUES (?, ?, ?, ?, 'note', ?, ?, ?, ?, ?, ?, ?, ?)`
   ).run(
     interactionId,
     client.id,
@@ -2210,12 +3102,34 @@ app.post('/api/quick-memory', requireAuth, async (req: AuthenticatedRequest, res
     user.id,
     (intake.interactionTitle || 'Client Requirements Intake').slice(0, 150),
     rawText,
+    contentHash,
     JSON.stringify(intake.facts),
     retainRes.success ? 'retained' : 'failed',
     retainRes.documentId,
     retainRes.error ?? null,
     now
   );
+
+  const quickCandidates = extractStructuredFactCandidates({
+    rawText,
+    extractedFacts: intake.facts,
+  });
+  for (const cand of quickCandidates) {
+    recordMemoryFactWithContradictionCheck({
+      scope: { orgId: user.orgId, userId: user.id, clientId: client.id },
+      factKey: cand.factKey,
+      factValue: cand.factValue,
+      category: cand.category,
+      sourceType: 'user_note',
+      sourceId: interactionId,
+      sourceLabel: (intake.interactionTitle || 'Quick Intake').slice(0, 120),
+      hindsightDocumentId: retainRes.documentId,
+      hindsightStatus: retainRes.success ? 'retained' : 'failed',
+      freshnessStatus: cand.freshnessStatus,
+      verifiedByHuman: false,
+      expiresAt: cand.expiresAt ?? null,
+    });
+  }
 
   const savedInteraction = db
     .prepare('SELECT * FROM interactions WHERE id = ?')
@@ -2236,6 +3150,19 @@ app.post('/api/quick-memory', requireAuth, async (req: AuthenticatedRequest, res
 async function startServer() {
   const PORT = Number(process.env.PORT || 3000);
   const isProd = process.env.NODE_ENV === 'production';
+
+  // Startup environment readiness check (never logs secret values)
+  const hs = getHindsightConfig();
+  const llm = getLlmStatus();
+  if (!hs.configured) {
+    console.warn('[Startup] HINDSIGHT_API_KEY is not set; memory calls will fail closed.');
+  }
+  if (llm.activeProvider === 'unavailable') {
+    console.warn('[Startup] Neither GROQ_API_KEY nor GEMINI_API_KEY is set.');
+  }
+  if (!process.env.SESSION_SECRET?.trim()) {
+    console.warn('[Startup] SESSION_SECRET not set; using ephemeral session signing key (re-login required after restart).');
+  }
 
   if (!isProd) {
     const { createServer: createViteServer } = await import('vite');

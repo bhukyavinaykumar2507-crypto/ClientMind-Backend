@@ -113,9 +113,12 @@ export function createUserAccount(params: {
 }): AuthUser {
   const id = newId('usr');
   const cleanOrgName = (params.orgName || process.env.HINDSIGHT_ORG || 'ClientMind AI').trim();
-  const orgId =
-    params.orgId ||
-    `org_${cleanOrgName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'default'}`;
+  const orgSlug =
+    cleanOrgName
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '') || 'org';
+  const orgId = params.orgId || `org_${orgSlug}_${crypto.randomBytes(4).toString('hex')}`;
   const now = new Date().toISOString();
   const passwordHash = hashPassword(params.password);
 
@@ -144,6 +147,20 @@ export function createUserAccount(params: {
     orgName: cleanOrgName,
     createdAt: now,
   };
+}
+
+export function deleteUserAccountRecords(userId: string, orgId: string): void {
+  db.exec('BEGIN');
+  try {
+    db.prepare('DELETE FROM evaluation_runs WHERE user_id = ? AND org_id = ?').run(userId, orgId);
+    db.prepare('DELETE FROM hindsight_operations WHERE user_id = ? AND org_id = ?').run(userId, orgId);
+    db.prepare('DELETE FROM clients WHERE owner_user_id = ? AND org_id = ?').run(userId, orgId);
+    db.prepare('DELETE FROM users WHERE id = ? AND org_id = ?').run(userId, orgId);
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
 }
 
 export function extractBearerUser(req: Request): AuthUser | null {

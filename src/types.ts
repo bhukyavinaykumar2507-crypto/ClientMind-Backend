@@ -2,11 +2,13 @@ export type NavSection =
   | 'dashboard'
   | 'clients'
   | 'assistant'
+  | 'live-memory'
   | 'memory'
-  | 'briefs'
   | 'proposals'
-  | 'outcomes'
+  | 'briefs'
   | 'followups'
+  | 'analytics'
+  | 'outcomes'
   | 'evaluation'
   | 'judging'
   | 'settings';
@@ -41,8 +43,11 @@ export interface ClientRecord {
   budgetCurrency: string;
   objectives: string;
   requirements: string;
+  projectDescription: string;
+  preferredTechnologies: string;
   communicationPreferences: string;
   designPreferences: string;
+  nextFollowupDate: string | null;
   status: 'active' | 'archived';
   isSample: boolean;
   riskLevel: 'low' | 'medium' | 'high';
@@ -210,7 +215,7 @@ export interface HindsightOperationLog {
   clientId: string | null;
   clientName?: string;
   operation: 'retain' | 'recall' | 'reflect' | 'delete_document' | 'health' | 'list';
-  status: 'success' | 'error' | 'blocked';
+  status: 'success' | 'error' | 'blocked' | 'skipped';
   bankId: string;
   documentId: string | null;
   queryPreview: string | null;
@@ -243,15 +248,22 @@ export interface LlmHealthStatus {
 export interface DashboardPayload {
   metrics: {
     totalClients: number;
+    sampleClientsCount: number;
+    realClientsCount: number;
     activeOpportunities: number;
     wonProposals: number;
     lostProposals: number;
     openCommitments: number;
     retainedMemoriesCount: number;
+    retainOpsCount?: number;
+    recallOpsCount?: number;
+    reflectOpsCount?: number;
+    failedOperationsCount: number;
+    pendingOperationsCount: number;
   };
-  recentInteractions: Array<InteractionRecord & { clientName: string }>;
-  upcomingCommitments: Array<FollowupRecord & { clientName: string }>;
-  recentMemoryActivity: Array<HindsightOperationLog & { clientName: string }>;
+  recentInteractions: Array<InteractionRecord & { clientName: string; isSample: boolean }>;
+  upcomingCommitments: Array<FollowupRecord & { clientName: string; isSample: boolean }>;
+  recentMemoryActivity: Array<HindsightOperationLog & { clientName: string; isSample: boolean }>;
   riskIndicators: Array<{
     clientId: string;
     clientName: string;
@@ -264,6 +276,7 @@ export interface DashboardPayload {
   insights: Array<{
     clientId: string;
     clientName: string;
+    isSample: boolean;
     title: string;
     detail: string;
     type: string;
@@ -271,8 +284,19 @@ export interface DashboardPayload {
   opBreakdown: Array<{
     operation: string;
     success: number;
+    failed: number;
+    pending: number;
+    blockedOrSkipped: number;
     error: number;
+    total: number;
   }>;
+  operationSummary: {
+    totalRecorded: number;
+    succeeded: number;
+    failed: number;
+    pending: number;
+    blockedOrSkipped: number;
+  };
 }
 
 export interface EvaluationTestCaseResult {
@@ -398,4 +422,88 @@ export interface EndToEndVerificationResult {
   steps: EndToEndVerificationStep[];
 }
 
+export interface GlobalSearchResult {
+  type: 'client' | 'interaction' | 'proposal';
+  id: string;
+  clientId: string;
+  title: string;
+  subtitle: string;
+  section: NavSection;
+}
 
+export interface AppNotification {
+  id: string;
+  type: 'memory_alert' | 'followup';
+  title: string;
+  detail: string;
+  clientId: string | null;
+  section: NavSection;
+  timestamp: string | null;
+}
+
+export interface AssistantClarificationResponse {
+  clarificationNeeded: true;
+  activeClient: { id: string; name: string };
+  candidateClients: Array<{ id: string; name: string; company: string }>;
+  question: string;
+  message: string;
+}
+
+export type MemoryProvenanceSource =
+  | 'conversation'
+  | 'meeting'
+  | 'proposal'
+  | 'user_note'
+  | 'imported_document'
+  | 'outcome'
+  | 'profile';
+
+export type MemoryFreshnessStatus =
+  | 'current'
+  | 'historical'
+  | 'temporary'
+  | 'expired'
+  | 'outdated'
+  | 'unverified';
+
+export interface MemoryRecordItem {
+  id: string;
+  clientId: string;
+  orgId: string;
+  userId: string;
+  factKey: string;
+  factValue: string;
+  category: string;
+  sourceType: MemoryProvenanceSource;
+  sourceLabel: string;
+  sourceId: string | null;
+  hindsightDocumentId: string | null;
+  hindsightStatus: 'pending' | 'retained' | 'failed';
+  freshnessStatus: MemoryFreshnessStatus;
+  expiresAt: string | null;
+  verifiedByHuman: boolean;
+  confidenceNote: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface MemoryConflictItem {
+  id: string;
+  clientId: string;
+  orgId: string;
+  userId: string;
+  factKey: string;
+  olderMemoryId: string;
+  olderValue: string;
+  olderSource: string;
+  olderTimestamp: string;
+  newerMemoryId: string;
+  newerValue: string;
+  newerSource: string;
+  newerTimestamp: string;
+  status: 'unresolved' | 'kept_newer' | 'kept_older' | 'merged_custom' | 'dismissed';
+  resolutionNote: string;
+  resolvedBy: string | null;
+  resolvedAt: string | null;
+  createdAt: string;
+}

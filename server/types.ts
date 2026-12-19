@@ -25,8 +25,11 @@ export interface ClientRecord {
   budgetCurrency: string;
   objectives: string;
   requirements: string;
+  projectDescription: string;
+  preferredTechnologies: string;
   communicationPreferences: string;
   designPreferences: string;
+  nextFollowupDate: string | null;
   status: ClientStatus;
   isSample: boolean;
   riskLevel: RiskLevel;
@@ -192,7 +195,7 @@ export interface HindsightOperationLog {
   userId: string;
   clientId: string | null;
   operation: 'retain' | 'recall' | 'reflect' | 'delete_document' | 'health' | 'list';
-  status: 'success' | 'error' | 'blocked';
+  status: 'success' | 'error' | 'blocked' | 'skipped';
   bankId: string;
   documentId: string | null;
   queryPreview: string | null;
@@ -293,4 +296,61 @@ export interface EndToEndVerificationResult {
   steps: EndToEndVerificationStep[];
 }
 
+export type MemoryProvenanceSource =
+  | 'conversation'
+  | 'meeting'
+  | 'proposal'
+  | 'user_note'
+  | 'imported_document'
+  | 'outcome'
+  | 'profile';
 
+export type MemoryFreshnessStatus =
+  | 'current'
+  | 'historical'
+  | 'temporary'
+  | 'expired'
+  | 'outdated'
+  | 'unverified';
+
+export interface MemoryRecordItem {
+  id: string;
+  clientId: string;
+  orgId: string;
+  userId: string;
+  factKey: string;
+  factValue: string;
+  category: string;
+  sourceType: MemoryProvenanceSource;
+  sourceLabel: string;
+  sourceId: string | null;
+  hindsightDocumentId: string | null;
+  hindsightStatus: 'pending' | 'retained' | 'failed';
+  freshnessStatus: MemoryFreshnessStatus;
+  expiresAt: string | null;
+  verifiedByHuman: boolean;
+  confidenceNote: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface MemoryConflictItem {
+  id: string;
+  clientId: string;
+  orgId: string;
+  userId: string;
+  factKey: string;
+  olderMemoryId: string;
+  olderValue: string;
+  olderSource: string;
+  olderTimestamp: string;
+  newerMemoryId: string;
+  newerValue: string;
+  newerSource: string;
+  newerTimestamp: string;
+  status: 'unresolved' | 'kept_newer' | 'kept_older' | 'merged_custom' | 'dismissed';
+  resolutionNote: string;
+  resolvedBy: string | null;
+  resolvedAt: string | null;
+  createdAt: string;
+}

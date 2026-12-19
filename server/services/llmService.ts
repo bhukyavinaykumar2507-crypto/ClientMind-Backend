@@ -168,10 +168,13 @@ Client: ${client.name} (${client.company})
 Industry: ${client.industry}
 Primary Contact: ${client.contactName}
 Stated Budget: ${client.budgetAmount || 'Not specified'} (${client.budgetCurrency})
+Project Description: ${client.projectDescription || 'Not specified'}
+Preferred Technologies / Stack Constraints: ${client.preferredTechnologies || 'Not specified'}
 Objectives: ${client.objectives || 'Not specified'}
 Requirements: ${client.requirements || 'Not specified'}
 Design Preferences: ${client.designPreferences || 'Not specified'}
 Communication Preferences: ${client.communicationPreferences || 'Not specified'}
+Next Follow-Up Date: ${client.nextFollowupDate || 'Not scheduled'}
 </verified_client_profile>`;
 }
 

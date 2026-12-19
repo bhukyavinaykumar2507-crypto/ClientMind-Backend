@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { HindsightClient, HindsightError } from '@vectorize-io/hindsight-client';
 import type {
   ListMemoryUnitsResponse,
@@ -234,6 +235,37 @@ export async function checkHindsightHealth(actor?: {
   }
 }
 
+const TRIVIAL_NOISE_PATTERNS = [
+  /^(hi|hello|hey|yo|sup|hiya|greetings)[!.\s]*$/i,
+  /^(ok|okay|k|cool|nice|great|sure|yes|no|yep|nope|got it|alright)[!.\s]*$/i,
+  /^(thanks|thank you|thx|ty|appreciated)[!.\s]*$/i,
+  /^(good morning|good afternoon|good evening|bye|goodbye)[!.\s]*$/i,
+  /^(test|testing|ping|asdf|123)[!.\s]*$/i,
+];
+
+export function isTrivialNoiseContent(raw: string): { trivial: boolean; reason?: string } {
+  const normalized = raw.trim().replace(/\s+/g, ' ');
+  if (!normalized) {
+    return { trivial: true, reason: 'Empty input ignored by memory noise filter.' };
+  }
+  if (TRIVIAL_NOISE_PATTERNS.some((re) => re.test(normalized))) {
+    return { trivial: true, reason: 'Trivial greeting or acknowledgement skipped from persistent memory.' };
+  }
+  const alnumCount = normalized.replace(/[^a-zA-Z0-9\u0900-\u097F]/g, '').length;
+  if (alnumCount < 12) {
+    return { trivial: true, reason: 'Content too brief to form a durable client memory (<12 characters).' };
+  }
+  return { trivial: false };
+}
+
+export function computeContentHash(text: string): string {
+  return crypto
+    .createHash('sha256')
+    .update(text.trim().replace(/\s+/g, ' ').toLowerCase())
+    .digest('hex')
+    .slice(0, 24);
+}
+
 export async function retainClientMemory(params: {
   scope: ScopeIdentity;
   clientName: string;
@@ -244,11 +276,14 @@ export async function retainClientMemory(params: {
   sourceId: string;
   timestamp?: string;
   overrideApiKey?: string;
+  allowDuplicate?: boolean;
 }): Promise<{
   success: boolean;
   documentId: string;
   bankId: string;
   itemsCount: number;
+  skipped?: boolean;
+  deduplicated?: boolean;
   error?: string;
 }> {
   const cfg = getHindsightConfig();
@@ -271,6 +306,71 @@ export async function retainClientMemory(params: {
       errorMessage: error,
     });
     return { success: false, documentId, bankId: cfg.bankId, itemsCount: 0, error };
+  }
+
+  const noiseCheck = isTrivialNoiseContent(params.content);
+  if (noiseCheck.trivial) {
+    logOperation({
+      orgId: params.scope.orgId,
+      userId: params.scope.userId,
+      clientId: params.scope.clientId,
+      operation: 'retain',
+      status: 'skipped',
+      bankId: cfg.bankId,
+      documentId,
+      queryPreview: params.context,
+      durationMs: Date.now() - started,
+      errorMessage: noiseCheck.reason,
+      metadata: { reason: 'noise_filter' },
+    });
+    return {
+      success: false,
+      skipped: true,
+      documentId,
+      bankId: cfg.bankId,
+      itemsCount: 0,
+      error: noiseCheck.reason,
+    };
+  }
+
+  const contentHash = computeContentHash(params.content);
+  if (!params.allowDuplicate) {
+    const recentDup = db
+      .prepare(
+        `SELECT document_id FROM hindsight_operations
+         WHERE org_id = ? AND user_id = ? AND client_id = ? AND operation = 'retain' AND status = 'success'
+           AND metadata_json LIKE ?
+         ORDER BY created_at DESC LIMIT 1`
+      )
+      .get(
+        params.scope.orgId,
+        params.scope.userId,
+        params.scope.clientId,
+        `%${contentHash}%`
+      ) as { document_id: string | null } | undefined;
+
+    if (recentDup) {
+      logOperation({
+        orgId: params.scope.orgId,
+        userId: params.scope.userId,
+        clientId: params.scope.clientId,
+        operation: 'retain',
+        status: 'skipped',
+        bankId: cfg.bankId,
+        documentId: recentDup.document_id || documentId,
+        queryPreview: params.context,
+        durationMs: Date.now() - started,
+        errorMessage: 'Duplicate content already retained for this client.',
+        metadata: { reason: 'deduplicated', contentHash },
+      });
+      return {
+        success: true,
+        deduplicated: true,
+        documentId: recentDup.document_id || documentId,
+        bankId: cfg.bankId,
+        itemsCount: 0,
+      };
+    }
   }
 
   try {
@@ -314,7 +414,7 @@ export async function retainClientMemory(params: {
       queryPreview: params.context,
       resultCount: res.items_count,
       durationMs,
-      metadata: { category: params.category, sourceType: params.sourceType },
+      metadata: { category: params.category, sourceType: params.sourceType, contentHash },
     });
 
     return {
@@ -588,16 +688,24 @@ export async function listClientMemories(params: {
   success: boolean;
   items: MemoryEvidenceItem[];
   total: number;
+  limit: number;
+  offset: number;
+  hasMore: boolean;
   error?: string;
 }> {
   const cfg = getHindsightConfig();
   const started = Date.now();
+  const limit = Math.min(Math.max(params.limit ?? 25, 1), 100);
+  const offset = Math.max(params.offset ?? 0, 0);
 
   if (!cfg.configured) {
     return {
       success: false,
       items: [],
       total: 0,
+      limit,
+      offset,
+      hasMore: false,
       error: 'HINDSIGHT_API_KEY is not configured.',
     };
   }
@@ -605,8 +713,8 @@ export async function listClientMemories(params: {
   try {
     const client = createHindsightSdkClient();
     const res = await client.listMemories(cfg.bankId, {
-      limit: params.limit ?? 50,
-      offset: params.offset ?? 0,
+      limit,
+      offset,
       tags: buildScopeFilterTags(params.scope),
       tagsMatch: 'all_strict',
       signal: AbortSignal.timeout(10000),
@@ -629,6 +737,7 @@ export async function listClientMemories(params: {
     });
 
     const { verified } = verifyScopedMemories(mapped, params.scope);
+    const total = res.total ?? offset + verified.length;
 
     logOperation({
       orgId: params.scope.orgId,
@@ -644,7 +753,10 @@ export async function listClientMemories(params: {
     return {
       success: true,
       items: verified,
-      total: res.total ?? verified.length,
+      total,
+      limit,
+      offset,
+      hasMore: offset + verified.length < total,
     };
   } catch (err) {
     const message = formatHindsightError(err);
@@ -658,7 +770,15 @@ export async function listClientMemories(params: {
       durationMs: Date.now() - started,
       errorMessage: message,
     });
-    return { success: false, items: [], total: 0, error: message };
+    return {
+      success: false,
+      items: [],
+      total: 0,
+      limit,
+      offset,
+      hasMore: false,
+      error: message,
+    };
   }
 }
 

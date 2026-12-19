@@ -51,29 +51,34 @@ export const AuthGate: React.FC<AuthGateProps> = ({ status, onAuthenticated }) =
   };
 
   return (
-    <div className="min-h-screen bg-[#080d18] text-slate-100 flex items-center justify-center p-6">
-      <div className="w-full max-w-md bg-[#0f172a] border border-slate-800/80 rounded-xl p-8">
-        <div className="flex items-center gap-3 mb-6">
-          <div className="w-10 h-10 rounded-lg bg-cyan-500/15 border border-cyan-500/30 flex items-center justify-center text-cyan-400">
+    <div className="min-h-screen bg-[var(--cm-bg)] text-[var(--cm-text)] flex items-center justify-center p-6">
+      <div className="cm-card-elevated cm-modal-enter w-full max-w-md p-8">
+        <div className="flex items-center gap-3.5 mb-6">
+          <div
+            className="w-11 h-11 rounded-[12px] flex items-center justify-center text-white shadow-md shrink-0"
+            style={{ background: 'linear-gradient(135deg, var(--cm-accent), var(--cm-ai))' }}
+          >
             <Brain className="w-5 h-5" />
           </div>
           <div>
-            <h1 className="text-xl font-semibold tracking-tight text-white">ClientMind AI</h1>
-            <p className="text-xs text-slate-400">
+            <h1 className="font-display text-xl font-bold tracking-tight text-[var(--cm-text)]">
+              ClientMind AI
+            </h1>
+            <p className="text-xs text-[var(--cm-ai)] font-medium mt-0.5">
               Every conversation remembered. Every decision smarter.
             </p>
           </div>
         </div>
 
-        <div className="mb-6">
-          <h2 className="text-lg font-medium text-slate-100">
+        <div key={mode} className="mb-6 cm-tab-panel">
+          <h2 className="text-lg font-medium text-[var(--cm-text)]">
             {mode === 'bootstrap'
               ? 'Claim Workspace Admin'
               : mode === 'register'
                 ? 'Create Workspace Account'
                 : 'Sign In to Workspace'}
           </h2>
-          <p className="text-sm text-slate-400 mt-1">
+          <p className="text-sm text-[var(--cm-text-secondary)] mt-1">
             {mode === 'bootstrap'
               ? 'Set your initial admin password to secure this instance and seed sample clients.'
               : mode === 'register'
@@ -85,17 +90,17 @@ export const AuthGate: React.FC<AuthGateProps> = ({ status, onAuthenticated }) =
         </div>
 
         {!status.requiresBootstrap && (
-          <div className="flex items-center gap-1 p-1 bg-[#090e1a] border border-slate-800 rounded-lg mb-5">
+          <div className="flex items-center gap-1 p-1 cm-surface-secondary mb-5">
             <button
               type="button"
               onClick={() => {
                 setMode('login');
                 setError(null);
               }}
-              className={`flex-1 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+              className={`flex-1 py-1.5 text-xs font-medium rounded-lg transition-colors whitespace-nowrap ${
                 mode === 'login'
-                  ? 'bg-slate-800 text-white'
-                  : 'text-slate-400 hover:text-slate-200'
+                  ? 'bg-[var(--cm-accent-soft)] text-[var(--cm-accent)]'
+                  : 'text-[var(--cm-text-muted)] hover:text-[var(--cm-text)]'
               }`}
             >
               Sign In
@@ -106,10 +111,10 @@ export const AuthGate: React.FC<AuthGateProps> = ({ status, onAuthenticated }) =
                 setMode('register');
                 setError(null);
               }}
-              className={`flex-1 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+              className={`flex-1 py-1.5 text-xs font-medium rounded-lg transition-colors whitespace-nowrap ${
                 mode === 'register'
-                  ? 'bg-slate-800 text-white'
-                  : 'text-slate-400 hover:text-slate-200'
+                  ? 'bg-[var(--cm-accent-soft)] text-[var(--cm-accent)]'
+                  : 'text-[var(--cm-text-muted)] hover:text-[var(--cm-text)]'
               }`}
             >
               New Workspace
@@ -121,17 +126,19 @@ export const AuthGate: React.FC<AuthGateProps> = ({ status, onAuthenticated }) =
           {(mode === 'bootstrap' || mode === 'register') && (
             <>
               <div>
-                <label className="block text-xs font-medium text-slate-300 mb-1.5">Your Name</label>
+                <label className="block text-xs font-medium text-[var(--cm-text-secondary)] mb-1.5">
+                  Your Name
+                </label>
                 <input
                   type="text"
                   required
                   value={name}
                   onChange={(e) => setName(e.target.value)}
-                  className="w-full px-3.5 py-2.5 text-sm bg-[#080d18] border border-slate-800 rounded-lg text-slate-100 focus:outline-none focus:border-cyan-500"
+                  className="cm-input w-full px-3.5 py-2.5 text-sm"
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-slate-300 mb-1.5">
+                <label className="block text-xs font-medium text-[var(--cm-text-secondary)] mb-1.5">
                   Organisation
                 </label>
                 <input
@@ -139,14 +146,14 @@ export const AuthGate: React.FC<AuthGateProps> = ({ status, onAuthenticated }) =
                   required
                   value={orgName}
                   onChange={(e) => setOrgName(e.target.value)}
-                  className="w-full px-3.5 py-2.5 text-sm bg-[#080d18] border border-slate-800 rounded-lg text-slate-100 focus:outline-none focus:border-cyan-500"
+                  className="cm-input w-full px-3.5 py-2.5 text-sm"
                 />
               </div>
             </>
           )}
 
           <div>
-            <label className="block text-xs font-medium text-slate-300 mb-1.5">
+            <label className="block text-xs font-medium text-[var(--cm-text-secondary)] mb-1.5">
               Work Email
             </label>
             <input
@@ -155,12 +162,12 @@ export const AuthGate: React.FC<AuthGateProps> = ({ status, onAuthenticated }) =
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               placeholder="you@company.com"
-              className="w-full px-3.5 py-2.5 text-sm bg-[#080d18] border border-slate-800 rounded-lg text-slate-100 focus:outline-none focus:border-cyan-500"
+              className="cm-input w-full px-3.5 py-2.5 text-sm"
             />
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-slate-300 mb-1.5">
+            <label className="block text-xs font-medium text-[var(--cm-text-secondary)] mb-1.5">
               {status.passcodeEnabled && mode === 'login' ? 'Password or Passcode' : 'Password'}
             </label>
             <div className="relative">
@@ -171,22 +178,24 @@ export const AuthGate: React.FC<AuthGateProps> = ({ status, onAuthenticated }) =
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder={mode === 'login' ? 'Enter password' : 'Minimum 6 characters'}
-                className="w-full px-3.5 py-2.5 text-sm bg-[#080d18] border border-slate-800 rounded-lg text-slate-100 focus:outline-none focus:border-cyan-500 pr-10"
+                className="cm-input w-full px-3.5 py-2.5 text-sm pr-10"
               />
-              <Lock className="w-4 h-4 text-slate-500 absolute right-3 top-3" />
+              <Lock className="w-4 h-4 text-[var(--cm-text-muted)] absolute right-3 top-3" />
             </div>
           </div>
 
           {error && (
-            <div className="p-3 rounded-lg bg-red-500/10 border border-red-500/30 text-xs text-red-300">
+            <div className="cm-expand-enter p-3 rounded-lg bg-[var(--cm-error-soft)] border border-[var(--cm-error)]/30 text-xs text-[var(--cm-error)]">
               {error}
             </div>
           )}
 
+          {loading && <div className="cm-memory-loader" aria-label="Authenticating workspace" />}
+
           <button
             type="submit"
             disabled={loading}
-            className="w-full py-2.5 px-4 bg-cyan-500 hover:bg-cyan-400 disabled:opacity-50 text-slate-950 font-semibold text-sm rounded-lg transition-colors flex items-center justify-center gap-2"
+            className="cm-btn-primary w-full py-2.5 px-4 text-sm disabled:opacity-50 flex items-center justify-center gap-2 group"
           >
             <span>
               {loading
@@ -197,12 +206,12 @@ export const AuthGate: React.FC<AuthGateProps> = ({ status, onAuthenticated }) =
                     ? 'Create Account'
                     : 'Sign In'}
             </span>
-            <ArrowRight className="w-4 h-4" />
+            <ArrowRight className="w-4 h-4 transition-transform group-hover:translate-x-0.5" />
           </button>
         </form>
 
-        <div className="mt-6 pt-5 border-t border-slate-800/80 flex items-start gap-2.5 text-xs text-slate-400">
-          <ShieldCheck className="w-4 h-4 text-teal-400 shrink-0 mt-0.5" />
+        <div className="mt-6 pt-5 border-t border-[var(--cm-border)] flex items-start gap-2.5 text-xs text-[var(--cm-text-muted)]">
+          <ShieldCheck className="w-4 h-4 text-[var(--cm-success)] shrink-0 mt-0.5" />
           <span>
             Sessions use signed in-memory Bearer tokens scoped to your organisation and client
             memories.

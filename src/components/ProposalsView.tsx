@@ -1,13 +1,16 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Briefcase, AlertCircle, Eye } from 'lucide-react';
 import type { ClientRecord, ProposalRecord } from '../types';
 import { apiRequest, formatDateTime } from '../lib/api';
+import { useToast } from '../lib/toast';
 
 interface ProposalsViewProps {
   client: ClientRecord | null;
+  onMemoryActivity?: () => void;
 }
 
-export const ProposalsView: React.FC<ProposalsViewProps> = ({ client }) => {
+export const ProposalsView: React.FC<ProposalsViewProps> = ({ client, onMemoryActivity }) => {
+  const { pushToast } = useToast();
   const [proposals, setProposals] = useState<ProposalRecord[]>([]);
   const [guidance, setGuidance] = useState('');
   const [loading, setLoading] = useState(false);
@@ -15,6 +18,14 @@ export const ProposalsView: React.FC<ProposalsViewProps> = ({ client }) => {
   const [error, setError] = useState<string | null>(null);
   const [showCompareId, setShowCompareId] = useState<string | null>(null);
   const [expandedEvidenceId, setExpandedEvidenceId] = useState<string | null>(null);
+  const [newlyGeneratedId, setNewlyGeneratedId] = useState<string | null>(null);
+  const confirmTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (confirmTimerRef.current) clearTimeout(confirmTimerRef.current);
+    };
+  }, []);
 
   const loadProposals = async () => {
     if (!client) {
@@ -27,8 +38,9 @@ export const ProposalsView: React.FC<ProposalsViewProps> = ({ client }) => {
         `/api/clients/${client.id}/proposals`
       );
       setProposals(res.proposals);
-    } catch {
+    } catch (err) {
       setProposals([]);
+      setError(err instanceof Error ? err.message : 'Failed to load client proposals');
     } finally {
       setLoading(false);
     }
@@ -54,11 +66,24 @@ export const ProposalsView: React.FC<ProposalsViewProps> = ({ client }) => {
       });
       setGuidance('');
       await loadProposals();
+      setNewlyGeneratedId(res.proposal.id);
+      if (confirmTimerRef.current) clearTimeout(confirmTimerRef.current);
+      confirmTimerRef.current = setTimeout(() => setNewlyGeneratedId(null), 2600);
+      onMemoryActivity?.();
       if (res.hindsightError) {
         setError(`Hindsight notice: ${res.hindsightError}`);
+        pushToast({ kind: 'warning', title: 'Proposal generated', detail: res.hindsightError });
+      } else {
+        pushToast({
+          kind: 'success',
+          title: 'Proposal updated',
+          detail: `v${res.proposal.version} generated from recalled memory`,
+        });
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Proposal generation failed');
+      const msg = err instanceof Error ? err.message : 'Proposal generation failed';
+      setError(msg);
+      pushToast({ kind: 'error', title: 'Operation failed', detail: msg });
     } finally {
       setGenerating(false);
     }
@@ -74,14 +99,18 @@ export const ProposalsView: React.FC<ProposalsViewProps> = ({ client }) => {
         body: JSON.stringify({ status }),
       });
       await loadProposals();
+      onMemoryActivity?.();
+      pushToast({ kind: 'success', title: 'Proposal updated', detail: `Status set to ${status}` });
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to update status');
+      const msg = err instanceof Error ? err.message : 'Failed to update status';
+      setError(msg);
+      pushToast({ kind: 'error', title: 'Operation failed', detail: msg });
     }
   };
 
   if (!client) {
     return (
-      <div className="bg-[#0f172a] border border-slate-800/80 rounded-xl p-8 text-center text-sm text-slate-400">
+      <div className="cm-card p-8 text-center text-sm text-[var(--cm-text-muted)]">
         Select a client in the top bar to generate outcome-informed proposals.
       </div>
     );
@@ -91,10 +120,10 @@ export const ProposalsView: React.FC<ProposalsViewProps> = ({ client }) => {
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight text-white">
+          <h1 className="text-2xl font-semibold tracking-tight text-[var(--cm-text)]">
             Proposal Intelligence — {client.name}
           </h1>
-          <p className="text-sm text-slate-400 mt-1">
+          <p className="text-sm text-[var(--cm-text-secondary)] mt-1">
             Crafts proposals informed by requirements, budget, design preferences, and past outcomes.
           </p>
         </div>
@@ -106,7 +135,7 @@ export const ProposalsView: React.FC<ProposalsViewProps> = ({ client }) => {
                 'Prepare a better proposal for this client based on everything we have learned.'
               )
             }
-            className="px-3 py-1.5 text-xs font-medium text-cyan-300 bg-cyan-500/10 border border-cyan-500/25 rounded-lg hover:bg-cyan-500/20 self-start whitespace-nowrap"
+            className="px-3 py-1.5 text-xs font-medium text-[var(--cm-accent)] bg-[var(--cm-accent-soft)] border border-[var(--cm-accent-border)] rounded-[10px] hover:opacity-90 self-start whitespace-nowrap"
           >
             Load Demo Prompt 4
           </button>
@@ -115,54 +144,68 @@ export const ProposalsView: React.FC<ProposalsViewProps> = ({ client }) => {
 
       <form
         onSubmit={handleGenerate}
-        className="bg-[#0f172a] border border-slate-800/80 rounded-xl p-5 flex flex-col sm:flex-row gap-3"
+        className={`cm-card p-5 flex flex-col sm:flex-row gap-3 ${generating ? 'cm-memory-scan' : ''}`}
       >
         <input
           value={guidance}
           onChange={(e) => setGuidance(e.target.value)}
           placeholder="Optional guidance (e.g. Emphasize phased delivery within ₹40,000 budget)"
-          className="flex-1 px-3.5 py-2 text-sm bg-[#080d18] border border-slate-800 rounded-lg text-white focus:outline-none focus:border-cyan-500"
+          className="cm-input flex-1 px-3.5 py-2 text-sm"
         />
         <button
           type="submit"
           disabled={generating}
-          className="px-4 py-2 text-xs font-semibold text-slate-950 bg-cyan-500 hover:bg-cyan-400 disabled:opacity-50 rounded-lg flex items-center justify-center gap-2 whitespace-nowrap"
+          className="cm-btn-primary px-4 py-2 text-xs disabled:opacity-50 flex items-center justify-center gap-2 whitespace-nowrap"
         >
           <Briefcase className="w-4 h-4" />
           <span>{generating ? 'Synthesizing Proposal...' : 'Generate Smart Proposal'}</span>
         </button>
       </form>
 
+      {generating && (
+        <div className="cm-memory-loader" aria-label="Recalling memories and generating proposal" />
+      )}
+
       {error && (
-        <div className="p-3.5 bg-amber-500/10 border border-amber-500/30 rounded-xl text-xs text-amber-200 flex items-center gap-2">
+        <div className="cm-expand-enter p-3.5 bg-[var(--cm-warning-soft)] border border-[var(--cm-warning)]/30 rounded-xl text-xs text-[var(--cm-warning)] flex items-center gap-2">
           <AlertCircle className="w-4 h-4 shrink-0" />
           <span>{error}</span>
         </div>
       )}
 
       {loading ? (
-        <div className="bg-[#0f172a] border border-slate-800 rounded-xl p-8 text-xs text-slate-400">
-          Loading proposals and recalled Hindsight evidence...
+        <div className="space-y-4">
+          <div className="cm-card p-6 space-y-4">
+            <div className="cm-memory-loader" />
+            <div className="h-5 w-60 rounded-lg cm-skeleton" />
+            <div className="h-16 rounded-xl cm-skeleton" />
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="h-20 rounded-xl cm-skeleton" />
+              <div className="h-20 rounded-xl cm-skeleton" />
+            </div>
+          </div>
         </div>
       ) : proposals.length === 0 ? (
-        <div className="bg-[#0f172a] border border-slate-800/80 rounded-xl p-10 text-center text-xs text-slate-400">
+        <div className="cm-card p-10 text-center text-xs text-[var(--cm-text-muted)]">
           No proposals created for {client.name} yet. Generate one above to see Hindsight-informed
           pricing, scope, and outcome adaptation.
         </div>
       ) : (
         <div className="space-y-6">
-          {proposals.map((p) => (
+          {proposals.map((p, idx) => (
             <div
               key={p.id}
-              className="bg-[#0f172a] border border-slate-800/80 rounded-xl p-6 space-y-5"
+              className={`cm-card cm-card-interactive p-6 space-y-5 cm-stagger-${Math.min(idx + 1, 6)} ${
+                newlyGeneratedId === p.id ? 'cm-memory-confirmed' : ''
+              }`}
             >
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-800 pb-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[var(--cm-border)] pb-4">
                 <div>
-                  <div className="text-xs font-mono text-slate-400">
+                  <div className="text-xs font-mono text-[var(--cm-text-muted)]">
                     Version {p.version} · {formatDateTime(p.createdAt)} ·{' '}
                     {p.basedOnMemories.length} memory item(s) recalled
                   </div>
-                  <h2 className="text-lg font-semibold text-white mt-1">{p.title}</h2>
+                  <h2 className="text-lg font-semibold text-[var(--cm-text)] mt-1">{p.title}</h2>
                 </div>
                 <div className="flex items-center gap-2">
                   <select
@@ -170,7 +213,7 @@ export const ProposalsView: React.FC<ProposalsViewProps> = ({ client }) => {
                     onChange={(e) =>
                       handleStatusChange(p.id, e.target.value as ProposalRecord['status'])
                     }
-                    className="px-3 py-1.5 text-xs bg-[#080d18] border border-slate-700 rounded-lg text-slate-200"
+                    className="cm-input px-3 py-1.5 text-xs"
                   >
                     <option value="draft">Draft</option>
                     <option value="sent">Sent</option>
@@ -182,50 +225,52 @@ export const ProposalsView: React.FC<ProposalsViewProps> = ({ client }) => {
                 </div>
               </div>
 
-              <div className="p-4 bg-[#090e1a] border border-cyan-500/25 rounded-lg text-xs space-y-1">
-                <div className="font-semibold text-cyan-300">
+              <div className="cm-surface-secondary border-[var(--cm-ai)]/30 p-4 text-xs space-y-1">
+                <div className="font-semibold text-[var(--cm-ai)]">
                   How Client History & Outcomes Influenced This Proposal
                 </div>
-                <p className="text-slate-200 leading-relaxed">{p.outcomeInfluenceExplanation}</p>
+                <p className="text-[var(--cm-text)] leading-relaxed">
+                  {p.outcomeInfluenceExplanation}
+                </p>
               </div>
 
               <div className="space-y-2 text-xs">
-                <h3 className="font-semibold text-slate-300">Executive Summary</h3>
-                <p className="text-sm text-slate-200 leading-relaxed">{p.executiveSummary}</p>
+                <h3 className="font-semibold text-[var(--cm-text-secondary)]">Executive Summary</h3>
+                <p className="text-sm text-[var(--cm-text)] leading-relaxed">{p.executiveSummary}</p>
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-6 text-xs">
                 <div className="space-y-2">
-                  <h3 className="font-semibold text-slate-300">Scope</h3>
-                  <p className="text-slate-300 leading-relaxed">{p.scope}</p>
+                  <h3 className="font-semibold text-[var(--cm-text-secondary)]">Scope</h3>
+                  <p className="text-[var(--cm-text-secondary)] leading-relaxed">{p.scope}</p>
                 </div>
                 <div className="space-y-2">
-                  <h3 className="font-semibold text-slate-300">Deliverables</h3>
-                  <ul className="list-disc pl-4 space-y-1 text-slate-300">
+                  <h3 className="font-semibold text-[var(--cm-text-secondary)]">Deliverables</h3>
+                  <ul className="list-disc pl-4 space-y-1 text-[var(--cm-text-secondary)]">
                     {p.deliverables.map((d, i) => (
                       <li key={i}>{d}</li>
                     ))}
                   </ul>
                 </div>
                 <div className="space-y-1">
-                  <h3 className="font-semibold text-slate-300">Timeline</h3>
-                  <p className="text-slate-200 font-mono">{p.timeline}</p>
+                  <h3 className="font-semibold text-[var(--cm-text-secondary)]">Timeline</h3>
+                  <p className="text-[var(--cm-text)] font-mono">{p.timeline}</p>
                 </div>
                 <div className="space-y-1">
-                  <h3 className="font-semibold text-slate-300">Pricing Proposal</h3>
-                  <p className="text-cyan-300 font-mono tabular-nums">{p.pricingEstimate}</p>
+                  <h3 className="font-semibold text-[var(--cm-text-secondary)]">Pricing Proposal</h3>
+                  <p className="text-[var(--cm-accent)] font-mono tabular-nums">{p.pricingEstimate}</p>
                 </div>
                 <div className="space-y-2">
-                  <h3 className="font-semibold text-slate-300">Assumptions</h3>
-                  <ul className="list-disc pl-4 space-y-1 text-slate-400">
+                  <h3 className="font-semibold text-[var(--cm-text-secondary)]">Assumptions</h3>
+                  <ul className="list-disc pl-4 space-y-1 text-[var(--cm-text-muted)]">
                     {p.assumptions.map((a, i) => (
                       <li key={i}>{a}</li>
                     ))}
                   </ul>
                 </div>
                 <div className="space-y-2">
-                  <h3 className="font-semibold text-slate-300">Next Steps</h3>
-                  <ul className="list-disc pl-4 space-y-1 text-slate-300">
+                  <h3 className="font-semibold text-[var(--cm-text-secondary)]">Next Steps</h3>
+                  <ul className="list-disc pl-4 space-y-1 text-[var(--cm-text-secondary)]">
                     {p.nextSteps.map((n, i) => (
                       <li key={i}>{n}</li>
                     ))}
@@ -233,11 +278,11 @@ export const ProposalsView: React.FC<ProposalsViewProps> = ({ client }) => {
                 </div>
               </div>
 
-              <div className="pt-3 border-t border-slate-800/80 flex flex-wrap items-center justify-between gap-3 text-xs">
+              <div className="pt-3 border-t border-[var(--cm-border)] flex flex-wrap items-center justify-between gap-3 text-xs">
                 <button
                   type="button"
                   onClick={() => setShowCompareId(showCompareId === p.id ? null : p.id)}
-                  className="text-cyan-400 hover:text-cyan-300 flex items-center gap-1.5 font-medium"
+                  className="text-[var(--cm-accent)] hover:opacity-80 flex items-center gap-1.5 font-medium"
                 >
                   <Eye className="w-3.5 h-3.5" />
                   <span>
@@ -252,7 +297,7 @@ export const ProposalsView: React.FC<ProposalsViewProps> = ({ client }) => {
                   onClick={() =>
                     setExpandedEvidenceId(expandedEvidenceId === p.id ? null : p.id)
                   }
-                  className="text-teal-400 hover:text-teal-300 flex items-center gap-1.5 font-medium"
+                  className="text-[var(--cm-success)] hover:opacity-80 flex items-center gap-1.5 font-medium"
                 >
                   <Eye className="w-3.5 h-3.5" />
                   <span>
@@ -264,44 +309,47 @@ export const ProposalsView: React.FC<ProposalsViewProps> = ({ client }) => {
               </div>
 
               {showCompareId === p.id && (
-                <div className="p-4 bg-[#090e1a] border border-slate-800 rounded-lg text-xs space-y-1.5">
-                  <div className="font-medium text-slate-400">
+                <div className="cm-surface-secondary cm-expand-enter p-4 text-xs space-y-1.5">
+                  <div className="font-medium text-[var(--cm-text-muted)]">
                     Generic Recommendation (Without Client History / Outcome Memory)
                   </div>
-                  <p className="text-slate-400 leading-relaxed">{p.genericBaselineSummary}</p>
+                  <p className="text-[var(--cm-text-secondary)] leading-relaxed">
+                    {p.genericBaselineSummary}
+                  </p>
                 </div>
               )}
 
               {expandedEvidenceId === p.id && (
-                <div className="pt-3 border-t border-slate-800/80 space-y-2.5 text-xs">
-                  <div className="font-medium text-cyan-400">
+                <div className="pt-3 border-t border-[var(--cm-border)] space-y-2.5 text-xs cm-expand-enter">
+                  <div className="font-medium text-[var(--cm-accent)]">
                     Retrieved Hindsight Evidence Used in Proposal v{p.version}
                   </div>
                   {p.basedOnMemories.length === 0 ? (
-                    <p className="text-slate-500">
+                    <p className="text-[var(--cm-text-muted)]">
                       No remote Hindsight memory items were returned when drafting this proposal.
                     </p>
                   ) : (
-                    p.basedOnMemories.map((ev) => (
+                    p.basedOnMemories.map((ev, eIdx) => (
                       <div
                         key={ev.id}
-                        className="p-3.5 bg-[#090e1a] border border-slate-800 rounded-lg space-y-2"
+                        className="cm-surface-secondary cm-list-item-enter p-3.5 space-y-2"
+                        style={{ animationDelay: `${Math.min(eIdx, 8) * 35}ms` }}
                       >
-                        <div className="flex flex-wrap items-center justify-between gap-2 text-slate-400 font-mono text-[11px]">
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-[var(--cm-text-muted)] font-mono text-[11px]">
                           <span>
-                            Client: <span className="text-slate-200">{ev.clientName || client.name}</span> · Source: <span className="text-cyan-300">{ev.sourceInteraction || ev.context || ev.documentId || ev.type}</span>
+                            Client: <span className="text-[var(--cm-text)]">{ev.clientName || client.name}</span> · Source: <span className="text-[var(--cm-accent)]">{ev.sourceInteraction || ev.context || ev.documentId || ev.type}</span>
                           </span>
                           <span className="tabular-nums">
                             {ev.score != null ? `score: ${ev.score.toFixed(3)}` : ev.id}
                           </span>
                         </div>
-                        <p className="text-slate-100 leading-relaxed">{ev.text}</p>
-                        <div className="pt-1.5 border-t border-slate-800/70 grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
-                          <div className="text-slate-400">
-                            Status: <span className="font-mono text-teal-400">{ev.operationStatus || 'Hindsight recall'}</span>
+                        <p className="text-[var(--cm-text)] leading-relaxed">{ev.text}</p>
+                        <div className="pt-1.5 border-t border-[var(--cm-border)] grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
+                          <div className="text-[var(--cm-text-muted)]">
+                            Status: <span className="font-mono text-[var(--cm-success)]">{ev.operationStatus || 'Hindsight recall'}</span>
                           </div>
-                          <div className="text-slate-300">
-                            Influence: <span className="text-slate-200">{ev.influenceExplanation || 'Informed proposal scope and budget fit.'}</span>
+                          <div className="text-[var(--cm-text-secondary)]">
+                            Influence: <span className="text-[var(--cm-text)]">{ev.influenceExplanation || 'Informed proposal scope and budget fit.'}</span>
                           </div>
                         </div>
                       </div>
